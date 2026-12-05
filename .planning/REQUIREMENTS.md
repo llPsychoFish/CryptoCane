@@ -125,16 +125,65 @@ Explicitly excluded. Documented to prevent scope creep.
 
 ## Traceability
 
-Which phases cover which requirements. Updated during roadmap creation.
+Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| — | — | Pending roadmap |
+| DATA-01 | Phase 2 | Pending |
+| DATA-02 | Phase 1 | Pending |
+| DATA-03 | Phase 2 | Pending |
+| DATA-04 | Phase 2 | Pending |
+| DATA-05 | Phase 2 | Pending |
+| DATA-06 | Phase 2 | Pending |
+| DATA-07 | Phase 3 | Pending |
+| DATA-08 | Phase 3 | Pending |
+| DATA-09 | Phase 3 | Pending |
+| SIGNAL-01 | Phase 4 | Pending |
+| SIGNAL-02 | Phase 4 | Pending |
+| SIGNAL-03 | Phase 4 | Pending |
+| SIGNAL-04 | Phase 4 | Pending |
+| BACK-01 | Phase 5 | Pending |
+| BACK-02 | Phase 5 | Pending |
+| BACK-03 | Phase 5 | Pending |
+| BACK-04 | Phase 5 | Pending |
+| BACK-05 | Phase 5 | Pending |
+| BACK-06 | Phase 5 | Pending |
+| BACK-07 | Phase 5 | Pending |
+| BACK-08 | Phase 5 | Pending |
+| BACK-09 | Phase 5 | Pending |
+| UI-01 | Phase 6 | Pending |
+| UI-02 | Phase 6 | Pending |
+| UI-03 | Phase 6 | Pending |
+| UI-04 | Phase 6 | Pending |
+| UI-05 | Phase 6 | Pending |
+| UI-06 | Phase 6 | Pending |
+| UI-07 | Phase 7 | Pending |
+| AUTH-01 | Phase 6 | Pending |
+| AUTH-02 | Phase 6 | Pending |
+| ALERT-01 | Phase 8 | Pending |
+| ALERT-02 | Phase 8 | Pending |
+| ALERT-03 | Phase 8 | Pending |
+| PAPER-01 | Phase 7 | Pending |
+| PAPER-02 | Phase 7 | Pending |
+| PAPER-03 | Phase 7 | Pending |
+| PAPER-04 | Phase 7 | Pending |
+| PAPER-05 | Phase 7 | Pending |
+| PAPER-06 | Phase 7 | Pending |
+| PAPER-07 | Phase 7 | Pending |
+| OPS-01 | Phase 1 | Pending |
+| OPS-02 | Phase 8 | Pending |
+| OPS-03 | Phase 8 | Pending |
+| OPS-04 | Phase 1 | Pending |
+| OPS-05 | Phase 8 | Pending |
+| OPS-06 | Phase 8 | Pending |
 
 **Coverage:**
-- v1 requirements: 39 total
-- Mapped to phases: 0
-- Unmapped: 39 ⚠️ (filled by roadmap)
+- v1 requirements: 47 total (the earlier "39" figure was stale — 47 requirement IDs are listed above)
+- Mapped to phases: 47
+- Unmapped: 0 ✓
+- Orphans / duplicates: none
+
+**Per-phase counts:** Phase 1 = 3, Phase 2 = 5, Phase 3 = 3, Phase 4 = 4, Phase 5 = 9, Phase 6 = 8, Phase 7 = 8, Phase 8 = 7.
 
 ## Delivery Approach
 
