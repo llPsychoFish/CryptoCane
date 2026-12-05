@@ -79,7 +79,7 @@ The full product reasoning lives in `docs/crypto-analytics-plan.md`. Key context
 - **Risk controls**: stop-losses and 1-2% of capital risked per trade; pause signals during extreme market spikes.
 - **No custody**: read-only market data; never handle user funds or require withdrawal permissions.
 - **Definition of done for v1**: 100+ paper trades, positive after fees *and* better than buy-and-hold, max drawdown under 15%, results holding in both rising and falling markets, plus a pre-launch pipeline checklist (no missing candles, exchanges agree, alerts fire, backtester matches hand-calculated examples).
-- **Phase 3 backtester audit (mandatory)**: hand-check 5 trades from raw candles including fees; run the backtester with coin-flip signals and confirm it loses slightly after fees; confirm each phase leaves automated tests behind.
+- **Backtester audit (mandatory, Phase 5)**: hand-check 5 trades from raw candles including fees; run the backtester with coin-flip signals and confirm it loses slightly after fees; confirm each phase leaves automated tests behind.
 
 ## Key Decisions
 
@@ -98,7 +98,7 @@ The full product reasoning lives in `docs/crypto-analytics-plan.md`. Key context
 | News headlines stored now, sentiment deferred to v2 | Preserves history without adding a noisy signal to v1 | — Pending |
 | Paper trading gates any monetization | Prove the edge with fake money before charging anyone | — Pending |
 | Buy-and-hold baseline in every backtest | A strategy that can't beat holding isn't adding value | — Pending |
-| YOLO execution with a mandatory review gate at every phase boundary | Low real-world risk (no real money), but inflated backtest results are invisible on skim; gate Phase 3 especially | — Pending |
+| YOLO execution with a mandatory review gate at every phase boundary | Low real-world risk (no real money), but inflated backtest results are invisible on skim; gate Phase 5 especially | — Pending |
 | Research and plan-check effort scaled by phase | Data/exchange, backtester and paper-trading phases are where memory-based API and methodology errors cost most; rules and dashboard phases are cheap to fix | — Pending |
 | Private git repo; no secrets in `.planning/` | Strategy rules, thresholds and results are the edge; tokens/passwords belong in a gitignored `.env` | — Pending |
 
