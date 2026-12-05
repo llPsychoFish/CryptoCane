@@ -1,12 +1,19 @@
 ---
-gsd_state_version: '1.0'
+gsd_state_version: 1.0
+milestone: v1.0
+milestone_name: milestone
+current_phase: 1
+current_phase_name: Foundation, Schema & Closed-Candle Invariant
 status: planning
+stopped_at: Phase 1 context gathered
+last_updated: "2026-12-05T21:12:32.901Z"
+last_activity: 2026-12-05
+last_activity_desc: Roadmap created and reordered; 47 v1 requirements mapped across 8 phases (deploy now precedes paper trading; alerts and headline capture moved to Phases 3/4)
 progress:
-  total_phases: 8
+  total_phases: 1
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 0
 ---
 
 # Project State
@@ -30,6 +37,7 @@ Progress: [░░░░░░░░░░] 0%
 ## Performance Metrics
 
 **Velocity:**
+
 - Total plans completed: 0
 - Average duration: —
 - Total execution time: 0 hours
@@ -41,6 +49,7 @@ Progress: [░░░░░░░░░░] 0%
 | - | - | - | - |
 
 **Recent Trend:**
+
 - Last 5 plans: —
 - Trend: — (no data yet)
 
@@ -107,6 +116,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-05 20:50
-Stopped at: Local connectivity smoke test passed (3/3 exchanges, 8/8 coins) and recorded; research summary reconciled; ready for Phase 1 discussion
-Resume file: None
+Last session: 2026-12-05T21:12:32.878Z
+Stopped at: Phase 1 context gathered
+Resume file: .planning/phases/01-foundation-schema-closed-candle-invariant/01-CONTEXT.md
