@@ -62,18 +62,39 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 ### Pending Todos
 
-- [ ] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — before Phase 2.
+- [x] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — done 2026-12-05, see Verification Log.
 - [ ] Repeat the connectivity smoke test from the chosen VPS region — before Phase 7.
-- [ ] Phase 1 self-review at the boundary: all four Compose services start; no candle can be written outside `upsert_closed`; schema key and UTC storage confirmed.
+- [ ] Phase 1 self-review at the boundary: all four Compose services start; no candle can be written outside `upsert_closed`; schema key and UTC storage confirmed; price/fee columns use `NUMERIC` and ingestion converts floats with `Decimal(str(x))`.
 
 ### Blockers/Concerns
 
-- **Phase 2:** Binance public endpoints may be geo-restricted from Ghana/VPS — run the connectivity smoke test (Bybit, OKX, Binance public candles) from the local machine before Phase 2 and again from the chosen VPS region before Phase 7; keep a fallback order (Bybit/OKX).
+- **Phase 2:** Local connectivity check passed 2026-12-05 (all three exchanges reachable; see Verification Log). Remaining: rerun from the chosen VPS region before Phase 7 and keep a fallback order (Bybit/OKX) in case Binance is geo-blocked there.
 - **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier.
 - **Phase 5:** Metric formulas (Sharpe annualization, drawdown/compounding, intrabar stop-vs-target) are requirements but not yet formulas — pin them with hand-computed fixtures.
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
 - **Phase 7:** VPS + Netlify deployment and off-VPS backup restore must be proven (not assumed) before Phase 8 starts; verify VPS clock drift and backup storage/restore during implementation.
 - **Requirements count:** REQUIREMENTS.md listed "39" but contains 47 v1 IDs; roadmap maps all 47 and the header count is corrected.
+
+### Verification Log
+
+**Local public-market-data connectivity — 2026-12-05 ~20:45 UTC.** No API keys; public REST only. Script: `/tmp/opencode/connectivity_test.py`; raw results: `/tmp/opencode/connectivity_results.json`.
+
+| Exchange | Symbol format | Coins OK | Candles / request | Rate-limit observed |
+|----------|---------------|----------|-------------------|---------------------|
+| Bybit | `BTCUSDT` (spot) | 8/8 | 200 (limit param) | none exposed in response headers — verify documented v5 limits in Phase 2 |
+| OKX | `BTC-USDT` | 8/8 | 300 (limit param) | none exposed in response headers — verify documented v5 limits in Phase 2 |
+| Binance | `BTCUSDT` | 8/8 | 500 (limit param) | `X-MBX-USED-WEIGHT-1M: 2` per klines call (weight 2) |
+
+Findings:
+
+- All 24 requests returned HTTP 200. Binance is reachable from this machine on this date — no geo-block here. This does **not** prove reachability from the VPS region; rerun before Phase 7.
+- Symbol naming differs only by separator: Bybit/Binance `BTCUSDT`, OKX `BTC-USDT`. All 8 launch coins exist on all three spot markets.
+- Every exchange returned the same newest closed 1h candle (2026-12-05 20:00 UTC), and 1h boundaries align on the hour across all three.
+- One request covers roughly 8.3 days on Bybit (200), 12.5 days on OKX (300) and 20.8 days on Binance (500). Full history needs pagination in Phase 2.
+- Per-request latency ranged ~0.85–8.6 s, with multi-second outliers (Binance SOL: 8.6 s). Ingest needs generous timeouts and retries.
+- `data-api.binance.vision` was not needed, but keep it as the documented fallback for a blocked `api.binance.com`.
+
+**Phase 1 money-storage note:** `ccxt` returns OHLCV prices as floats. Convert at the ingestion boundary with `Decimal(str(x))` — never `Decimal(x)`, which bakes the float's rounding error into the Decimal. Prefer storing the exchange's original text where the API/library exposes it. Floats stay acceptable inside indicator math; `Decimal` (or integer-scaled) applies to prices, fees and P&L.
 
 ## Deferred Items
 
@@ -85,6 +106,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-05 20:45
-Stopped at: Research summary reconciled to final phase order; ready for Phase 1 discussion
+Last session: 2026-12-05 20:50
+Stopped at: Local connectivity smoke test passed (3/3 exchanges, 8/8 coins) and recorded; research summary reconciled; ready for Phase 1 discussion
 Resume file: None
