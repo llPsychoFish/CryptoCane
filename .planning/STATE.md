@@ -23,7 +23,7 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 Phase: 1 of 8 (Foundation, Schema & Closed-Candle Invariant)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-12-05 — Roadmap created; 47 v1 requirements mapped across 8 phases
+Last activity: 2026-12-05 — Roadmap created and reordered; 47 v1 requirements mapped across 8 phases (deploy now precedes paper trading; alerts and headline capture moved to Phases 3/4)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -52,11 +52,12 @@ Progress: [░░░░░░░░░░] 0%
 
 Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decisions made at creation:
 
-- Horizontal layers only (data → indicators → signals → backtester → paper), no vertical feature slices; every phase ends with a runnable, inspectable artifact.
-- Phase 5 (backtester) is a hard gate: 5 hand-checked trades, coin-flip-loses-after-fees, and passing tests must hold before Phase 7 paper trading starts.
+- Horizontal layers only (data → indicators → signals → backtester → dashboard → deploy → paper), no vertical feature slices; every phase ends with a runnable, inspectable artifact.
+- Phase 5 (backtester) is a hard gate: 5 hand-checked trades, coin-flip-loses-after-fees, and passing tests must hold before Phase 8 paper trading starts.
 - Closed-candle invariant and one frozen reference exchange per coin are Phase 1/2 acceptance criteria because they cannot be retrofitted without invalidating every backtest.
 - Phase 5 includes a thin end-to-end smoke test: one coin + one strategy + stored data → printed backtest result.
-- Detection (Phase 3, DATA-09) is split from delivery (Phase 8, ALERT-02) for health alerts; the notifier is a stub until Phase 8.
+- Deploy-before-paper-trading: Phase 7 (Deploy & Operations) must pass its pre-launch checklist and tested off-VPS restore before the 1–3 month Phase 8 paper-trading clock starts, so the test runs unattended on a deployed, backed-up system.
+- Alerts and headline capture move early: Phase 3 owns both health-alert detection and Telegram delivery (DATA-09, ALERT-02, ALERT-03) plus background headline storage (OPS-03); Phase 4 adds signal alerts (ALERT-01) on the same notifier and cooldown.
 
 ### Pending Todos
 
@@ -65,9 +66,10 @@ None yet.
 ### Blockers/Concerns
 
 - **Phase 2:** Binance public endpoints may be geo-restricted from Ghana/VPS — establish reachability and a fallback order (Bybit/OKX) before trusting the backfill.
-- **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection.
+- **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier.
 - **Phase 5:** Metric formulas (Sharpe annualization, drawdown/compounding, intrabar stop-vs-target) are requirements but not yet formulas — pin them with hand-computed fixtures.
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
+- **Phase 7:** VPS + Netlify deployment and off-VPS backup restore must be proven (not assumed) before Phase 8 starts; verify VPS clock drift and backup storage/restore during implementation.
 - **Requirements count:** REQUIREMENTS.md listed "39" but contains 47 v1 IDs; roadmap maps all 47 and the header count is corrected.
 
 ## Deferred Items

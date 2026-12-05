@@ -157,25 +157,25 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 | UI-04 | Phase 6 | Pending |
 | UI-05 | Phase 6 | Pending |
 | UI-06 | Phase 6 | Pending |
-| UI-07 | Phase 7 | Pending |
+| UI-07 | Phase 8 | Pending |
 | AUTH-01 | Phase 6 | Pending |
 | AUTH-02 | Phase 6 | Pending |
-| ALERT-01 | Phase 8 | Pending |
-| ALERT-02 | Phase 8 | Pending |
-| ALERT-03 | Phase 8 | Pending |
-| PAPER-01 | Phase 7 | Pending |
-| PAPER-02 | Phase 7 | Pending |
-| PAPER-03 | Phase 7 | Pending |
-| PAPER-04 | Phase 7 | Pending |
-| PAPER-05 | Phase 7 | Pending |
-| PAPER-06 | Phase 7 | Pending |
-| PAPER-07 | Phase 7 | Pending |
+| ALERT-01 | Phase 4 | Pending |
+| ALERT-02 | Phase 3 | Pending |
+| ALERT-03 | Phase 3 | Pending |
+| PAPER-01 | Phase 8 | Pending |
+| PAPER-02 | Phase 8 | Pending |
+| PAPER-03 | Phase 8 | Pending |
+| PAPER-04 | Phase 8 | Pending |
+| PAPER-05 | Phase 8 | Pending |
+| PAPER-06 | Phase 8 | Pending |
+| PAPER-07 | Phase 8 | Pending |
 | OPS-01 | Phase 1 | Pending |
-| OPS-02 | Phase 8 | Pending |
-| OPS-03 | Phase 8 | Pending |
+| OPS-02 | Phase 7 | Pending |
+| OPS-03 | Phase 3 | Pending |
 | OPS-04 | Phase 1 | Pending |
-| OPS-05 | Phase 8 | Pending |
-| OPS-06 | Phase 8 | Pending |
+| OPS-05 | Phase 7 | Pending |
+| OPS-06 | Phase 7 | Pending |
 
 **Coverage:**
 - v1 requirements: 47 total (the earlier "39" figure was stale — 47 requirement IDs are listed above)
@@ -183,7 +183,7 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 - Unmapped: 0 ✓
 - Orphans / duplicates: none
 
-**Per-phase counts:** Phase 1 = 3, Phase 2 = 5, Phase 3 = 3, Phase 4 = 4, Phase 5 = 9, Phase 6 = 8, Phase 7 = 8, Phase 8 = 7.
+**Per-phase counts:** Phase 1 = 3, Phase 2 = 5, Phase 3 = 6, Phase 4 = 5, Phase 5 = 9, Phase 6 = 8, Phase 7 = 3, Phase 8 = 8.
 
 ## Delivery Approach
 
