@@ -63,7 +63,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 ### Pending Todos
 
 - [x] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — done 2026-12-05, see Verification Log.
-- [ ] Repeat the connectivity smoke test from the chosen VPS region — before Phase 7.
+- [ ] Repeat the connectivity smoke test from the chosen VPS region on day one, before building anything there — run `python3 scripts/connectivity_test.py` and compare against the local table above.
 - [ ] Phase 1 self-review at the boundary: all four Compose services start; no candle can be written outside `upsert_closed`; schema key and UTC storage confirmed; price/fee columns use `NUMERIC` and ingestion converts floats with `Decimal(str(x))`.
 
 ### Blockers/Concerns
@@ -77,7 +77,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 ### Verification Log
 
-**Local public-market-data connectivity — 2026-12-05 ~20:45 UTC.** No API keys; public REST only. Script: `/tmp/opencode/connectivity_test.py`; raw results: `/tmp/opencode/connectivity_results.json`.
+**Local public-market-data connectivity — 2026-12-05 ~20:45 UTC.** No API keys; public REST only. Script: `scripts/connectivity_test.py` (stdlib only; writes JSON to `/tmp/opencode/connectivity_results.json` by default, override with `CONNECTIVITY_OUT`).
 
 | Exchange | Symbol format | Coins OK | Candles / request | Rate-limit observed |
 |----------|---------------|----------|-------------------|---------------------|
