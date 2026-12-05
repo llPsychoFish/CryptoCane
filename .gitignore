@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Environment and secrets — never commit these
+.env
+.env.*
+!.env.example
+
+# Node / frontend build output
+node_modules/
+dist/
+
+# OS
+.DS_Store
