@@ -62,7 +62,9 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 ### Pending Todos
 
-None yet.
+- [ ] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — before Phase 2.
+- [ ] Repeat the connectivity smoke test from the chosen VPS region — before Phase 7.
+- [ ] Phase 1 self-review at the boundary: all four Compose services start; no candle can be written outside `upsert_closed`; schema key and UTC storage confirmed.
 
 ### Blockers/Concerns
 
