@@ -1,0 +1,119 @@
+# CryptoCane
+
+## What This Is
+
+A personal crypto analytics and signals platform. It pulls historical and live market data for major pairs from Binance, Bybit and OKX, computes indicators, generates rule-based buy/sell/hold signals, and proves them with a fee- and slippage-aware backtester, a dashboard, Telegram alerts, and live paper trading. Built for one user first, but structured as API + workers + Postgres so accounts and billing can be added later without a rewrite.
+
+## Core Value
+
+The backtester must tell the truth. Signals are only worth anything if they survive realistic fees, slippage, out-of-sample (walk-forward) testing, and a buy-and-hold comparison — impressive-looking backtests that fail live are the failure mode this project exists to prevent.
+
+## Business Context
+
+- **Customer**: The builder first. Later, paying retail crypto traders via subscription — only after paper trading proves an edge.
+- **Revenue model**: Subscription to dashboard/backtester/alerts, then a premium tier (more pairs, strategies, faster alerts), then possible white-label for trading communities.
+- **Success metric**: Positive return after fees that beats buy-and-hold over 100+ paper trades, with max drawdown under 15%.
+- **Strategy notes**: `docs/crypto-analytics-plan.md`
+
+## Requirements
+
+### Validated
+
+<!-- Shipped and confirmed valuable. -->
+
+(None yet — ship to validate)
+
+### Active
+
+<!-- Current scope. Building toward these. -->
+
+- [ ] Pull historical candles (1h, 4h, 1d) for the launch coins from Binance, Bybit and OKX
+- [ ] Build a coin screener that ranks the launch set (and Phase 2 candidates) by volume, spread and data completeness
+- [ ] Compare candles across exchanges and flag coins where they disagree materially
+- [ ] Store candles in PostgreSQL, cleaning gaps and duplicates
+- [ ] Stream live candles over WebSockets with auto-reconnect, saving every closed candle and backfilling gaps after disconnects
+- [ ] Compute indicators: RSI, MACD, EMA/SMA, Bollinger Bands, volume, ATR
+- [ ] Implement 2-3 rule strategies (EMA crossover, RSI reversal, breakout) that emit buy/sell/hold signals
+- [ ] Backtest on history with fees (~0.1% per trade) and slippage
+- [ ] Report win rate, total return, max drawdown, Sharpe ratio and profit factor
+- [ ] Walk-forward testing: train on past, test on unseen future data only
+- [ ] Buy-and-hold baseline comparison over the same period and coins
+- [ ] React dashboard with price charts, indicator overlays, signal markers and a strategy results page
+- [ ] Protect the dashboard with a single shared password/session
+- [ ] Paper-trading tracker running live signals with fake money, tracking win rate, drawdown, profit factor and trade history
+- [ ] Telegram bot for signal alerts and system-health alerts (stream down, gaps, stalled jobs)
+- [ ] Store crypto news headlines with timestamps in the background (no sentiment scoring in v1)
+- [ ] Local development via Docker Compose (backend, workers, Postgres); deploy backend + workers + Postgres to a VPS and the dashboard to Netlify
+
+### Out of Scope
+
+<!-- Explicit boundaries. Includes reasoning to prevent re-adding. -->
+
+- News sentiment scoring — deferred to v2; headlines are stored now so the history exists when scoring is added
+- ML model and automatic retraining — added only after the rule-based system proves an edge out-of-sample
+- User accounts, subscriptions and billing — v1 is a personal, single-password tool
+- Auto-trading with exchange API keys (v3) — high risk; requires trade-only keys and proven paper results before consideration
+- 15-minute and shorter candles — more noise and data volume for no proven benefit
+- Stablecoin pairs (USDT/USDC) as analysis targets — pegged, nothing to predict
+- Holding or moving user funds — the tool only reads market data
+- Promising profit or "guaranteed" accuracy — legally and ethically unacceptable
+
+## Context
+
+The full product reasoning lives in `docs/crypto-analytics-plan.md`. Key context carried forward:
+
+- **Market reality**: no tool is 100% accurate; a good outcome is a small, consistent edge that survives costs. Most signal bots die at the fee/slippage line, which is why the backtester is the product's most important component.
+- **Launch set (8 coins, all vs USDT)**: BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX. Phase 2 candidates (LINK, LTC, AVAX, SUI, TON) are screened but not live until they pass the backtester.
+- **Coin selection rules**: at least 1 year of clean candles, listed on at least two of the three exchanges, enough volume to trade, and passes backtest + paper trading before live signals.
+- **Data sources**: public endpoints only via `ccxt` (no API keys), unified `BTC/USDT` symbols. Prices differ slightly between exchanges; pick one reference exchange per coin for signal generation and show signals for the user's chosen exchange.
+- **Exchange risk note**: Binance had a reported security incident in October 2026. The tool never asks users to trust an exchange with funds; it only reads data.
+- **Honesty constraints**: show losing periods in results, keep a clear "not financial advice" disclaimer, and check Ghana (Bank of Ghana, SEC Ghana) and user-country rules before charging anyone.
+- **Fake-result traps to design against**: overfitting, look-ahead bias, ignoring fees, small samples.
+
+## Constraints
+
+- **Tech stack**: Python + FastAPI backend; `ccxt` for exchange data; pandas/numpy/pandas-ta for analysis; PostgreSQL for storage; React SPA (Vite) + TradingView Lightweight Charts for the dashboard; scheduled workers for streaming, signals and gap repair.
+- **Hosting**: built locally first with Docker Compose; production target is a VPS (backend, workers, Postgres) with the dashboard on Netlify.
+- **Market scope**: 8 launch coins × 3 exchanges × 3 timeframes (1h/4h/1d). Expansion only through the documented coin-admission rules.
+- **Cost realism**: backtests and paper results must include ~0.1% per-trade fees plus slippage.
+- **Risk controls**: stop-losses and 1-2% of capital risked per trade; pause signals during extreme market spikes.
+- **No custody**: read-only market data; never handle user funds or require withdrawal permissions.
+- **Definition of done for v1**: 100+ paper trades, positive after fees *and* better than buy-and-hold, max drawdown under 15%, results holding in both rising and falling markets, plus a pre-launch pipeline checklist (no missing candles, exchanges agree, alerts fire, backtester matches hand-calculated examples).
+
+## Key Decisions
+
+<!-- Decisions that constrain future work. Add throughout project lifecycle. -->
+
+| Decision | Rationale | Outcome |
+|----------|-----------|---------|
+| Binance + Bybit + OKX from day one via `ccxt` | One interface, free public data, cross-exchange validation built in | — Pending |
+| 8 launch coins vs USDT; Phase 2 list screened only | Liquidity and clean history matter more than coin count; every coin must pass the backtester | — Pending |
+| 1h / 4h / 1d timeframes | Matches the plan; less noise and cheaper to test than 15m | — Pending |
+| Rule-based signals before ML | Rules are explainable and give the ML model an honest baseline to beat | — Pending |
+| React SPA (Vite) instead of Next.js | Lightweight client-only dashboard behind FastAPI; simpler deploy to Netlify | — Pending |
+| Single shared password instead of accounts | v1 is personal; full auth is deferred until there are real users | — Pending |
+| Telegram for alerts | Free, reliable from a VPS, doubles as a system-health channel | — Pending |
+| VPS + Netlify hosting, Docker Compose locally | Cheap, portable, and keeps production close to dev | — Pending |
+| News headlines stored now, sentiment deferred to v2 | Preserves history without adding a noisy signal to v1 | — Pending |
+| Paper trading gates any monetization | Prove the edge with fake money before charging anyone | — Pending |
+| Buy-and-hold baseline in every backtest | A strategy that can't beat holding isn't adding value | — Pending |
+
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
+---
+*Last updated: 2026-12-05 after initialization*
