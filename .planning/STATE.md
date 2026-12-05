@@ -64,7 +64,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 - [x] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — done 2026-12-05, see Verification Log.
 - [ ] Repeat the connectivity smoke test from the chosen VPS region on day one, before building anything there — run `python3 scripts/connectivity_test.py` and compare against the local table above.
-- [ ] Phase 1 self-review at the boundary: all four Compose services start; no candle can be written outside `upsert_closed`; schema key and UTC storage confirmed; price/fee columns use `NUMERIC` and ingestion converts floats with `Decimal(str(x))`.
+- [ ] Phase 1 discussion inputs to settle: candle key `(exchange, instrument, timeframe, open_time)` with unique constraint; UTC everywhere with one conversion boundary; `NUMERIC` columns + `Decimal(str(x))` at ingestion for prices/fees/P&L; and a closed-candle guard that is structurally impossible to bypass, with a test proving it (not just convention/documentation).
+- [ ] Phase 1 self-review at the boundary: all four Compose services start; attempt to write a candle outside `upsert_closed` and confirm rejection; schema key and UTC storage confirmed; price/fee columns use `NUMERIC` and ingestion converts floats with `Decimal(str(x))`.
 
 ### Blockers/Concerns
 
