@@ -58,6 +58,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - Phase 5 includes a thin end-to-end smoke test: one coin + one strategy + stored data → printed backtest result.
 - Deploy-before-paper-trading: Phase 7 (Deploy & Operations) must pass its pre-launch checklist and tested off-VPS restore before the 1–3 month Phase 8 paper-trading clock starts, so the test runs unattended on a deployed, backed-up system.
 - Alerts and headline capture move early: Phase 3 owns both health-alert detection and Telegram delivery (DATA-09, ALERT-02, ALERT-03) plus background headline storage (OPS-03); Phase 4 adds signal alerts (ALERT-01) on the same notifier and cooldown.
+- `.planning/research/SUMMARY.md` reconciled to the final 8-phase order (deploy before paper trading; alerts/headlines in Phases 3–4) so research and planning agents cannot follow the old sequence.
 
 ### Pending Todos
 
@@ -65,7 +66,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- **Phase 2:** Binance public endpoints may be geo-restricted from Ghana/VPS — establish reachability and a fallback order (Bybit/OKX) before trusting the backfill.
+- **Phase 2:** Binance public endpoints may be geo-restricted from Ghana/VPS — run the connectivity smoke test (Bybit, OKX, Binance public candles) from the local machine before Phase 2 and again from the chosen VPS region before Phase 7; keep a fallback order (Bybit/OKX).
 - **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier.
 - **Phase 5:** Metric formulas (Sharpe annualization, drawdown/compounding, intrabar stop-vs-target) are requirements but not yet formulas — pin them with hand-computed fixtures.
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
@@ -82,6 +83,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-05 20:15
-Stopped at: Roadmap, state and traceability written
+Last session: 2026-12-05 20:45
+Stopped at: Research summary reconciled to final phase order; ready for Phase 1 discussion
 Resume file: None
