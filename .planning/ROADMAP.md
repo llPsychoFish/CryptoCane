@@ -50,7 +50,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   5. `.env` is gitignored and no secret is committed (`git check-ignore .env` passes; a secret-pattern scan of tracked files is empty).
 **Artifact**: `docker compose up` + `alembic upgrade head` + `app.cli inspect` output against a local Postgres.
 **Research**: light — skeleton, schema and invariant are fully specified by the research architecture document; no research-phase needed.
-**Plans**: TBD
+**Plans:** 3 plans
+- [ ] 01-01-PLAN.md — Postgres roles, final schema, seed, and the `upsert_closed` guard (tracer: one candle through the guard → `inspect`)
+- [ ] 01-02-PLAN.md — Invariant proof: `try-write-unclosed` exit contract, `BarView.as_of`, guard + CLI integration tests
+- [ ] 01-03-PLAN.md — Boot: `api`/`ingest`/`jobs`/`postgres` healthy in one command, `/health` DB probe, secret hygiene
 
 ### Phase 2: Historical Ingest, Screener & Cross-Exchange Validation
 **Goal**: A clean, idempotent historical dataset for the launch set, a screener that justifies the coin list, and one frozen reference exchange per coin.
@@ -162,7 +165,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation, Schema & Closed-Candle Invariant | 0/TBD | Not started | - |
+| 1. Foundation, Schema & Closed-Candle Invariant | 0/3 | Not started | - |
 | 2. Historical Ingest, Screener & Cross-Exchange Validation | 0/TBD | Not started | - |
 | 3. Live Streaming, Gap Repair & Health Alerts | 0/TBD | Not started | - |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |

@@ -42,18 +42,18 @@ created: 2026-12-06
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| TBD | TBD | 1 | DATA-02 | T-1-01 | ingest role `INSERT INTO candles` denied (SQLSTATE 42501) | integration | `pytest tests/integration/test_guard.py::test_direct_insert_denied -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | T-1-01 | ingest role `UPDATE`/`DELETE`/`TRUNCATE` denied | integration | `pytest tests/integration/test_guard.py::test_direct_update_delete_truncate_denied -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | T-1-02 | `upsert_closed` rejects a bar still open at `now()` (23514) | integration | `pytest tests/integration/test_guard.py::test_unclosed_bar_rejected -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | T-1-02 | unknown timeframe rejected, not silently inserted (NULL-interval trap) | integration | `pytest tests/integration/test_guard.py::test_unknown_timeframe_rejected -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | — | re-insert identical candle leaves `count(*)` unchanged, returns false | integration | `pytest tests/integration/test_guard.py::test_upsert_idempotent -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | T-1-03 | `EXECUTE` held only by ingest (not `PUBLIC`, not app role) | integration | `pytest tests/integration/test_guard.py::test_execute_privilege_only_ingest -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | T-1-04 | `BarView.as_of(t)` excludes bar closing after `t`, includes bar closing at `t` | unit | `pytest tests/unit/test_bars.py -q` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | DATA-02 | — | CLI unclosed-write attempt exits non-zero on rejection | integration | `pytest tests/integration/test_cli.py::test_cli_unclosed_exits_nonzero -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | OPS-01 | — | `/health` returns 503 when engine points at a dead port | integration | `pytest tests/integration/test_health.py -x` | ❌ W0 | ⬜ pending |
-| TBD | TBD | — | OPS-01 | — | all four services healthy in one command | smoke (manual/CI) | `docker compose up -d --wait --wait-timeout 120` → exit 0 | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | OPS-01 | — | Alembic upgrades an empty DB to head | integration | `alembic upgrade head && alembic current` | ❌ W0 | ⬜ pending |
-| TBD | TBD | 1 | OPS-04 | T-1-05 | `.env` ignored, `.env.example` committed, no secret in tracked files | unit | `pytest tests/unit/test_secrets.py -q` (wraps `git check-ignore` + grep scan) | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-01 | ingest role `INSERT INTO candles` denied (SQLSTATE 42501) | integration | `pytest tests/integration/test_guard.py::test_direct_insert_denied -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-01 | ingest role `UPDATE`/`DELETE`/`TRUNCATE` denied | integration | `pytest tests/integration/test_guard.py::test_direct_update_delete_truncate_denied -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-02 | `upsert_closed` rejects a bar still open at `now()` (23514) | integration | `pytest tests/integration/test_guard.py::test_unclosed_bar_rejected -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-02 | unknown timeframe rejected, not silently inserted (NULL-interval trap) | integration | `pytest tests/integration/test_guard.py::test_unknown_timeframe_rejected -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | — | re-insert identical candle leaves `count(*)` unchanged, returns false | integration | `pytest tests/integration/test_guard.py::test_upsert_idempotent -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-03 | `EXECUTE` held only by ingest (not `PUBLIC`, not app role) | integration | `pytest tests/integration/test_guard.py::test_execute_privilege_only_ingest -x` | ❌ W0 | ⬜ pending |
+| 01-02-02 | 01-02 | 2 | DATA-02 | T-01-04 | `BarView.as_of(t)` excludes bar closing after `t`, includes bar closing at `t` | unit | `pytest tests/unit/test_bars.py -q` | ❌ W0 | ⬜ pending |
+| 01-02-01 | 01-02 | 2 | DATA-02 | — | CLI unclosed-write attempt exits non-zero on rejection | integration | `pytest tests/integration/test_cli.py::test_cli_unclosed_exits_nonzero -x` | ❌ W0 | ⬜ pending |
+| 01-03-01 | 01-03 | 3 | OPS-01 | — | `/health` returns 503 when engine points at a dead port | integration | `pytest tests/integration/test_health.py -x` | ❌ W0 | ⬜ pending |
+| 01-03-02 | 01-03 | 3 | OPS-01 | — | all four services healthy in one command | smoke (manual/CI) | `docker compose up -d --build --wait --wait-timeout 120` → exit 0 | ❌ W0 | ⬜ pending |
+| 01-01-01 | 01-01 | 1 | OPS-01 | — | Alembic upgrades an empty DB to head | integration | `alembic upgrade head && alembic current` | ❌ W0 | ⬜ pending |
+| 01-03-03 | 01-03 | 3 | OPS-04 | T-01-05 | `.env` ignored, `.env.example` committed, no secret in tracked files | unit | `pytest tests/unit/test_secrets.py -q` (wraps `git check-ignore` + grep scan) | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
