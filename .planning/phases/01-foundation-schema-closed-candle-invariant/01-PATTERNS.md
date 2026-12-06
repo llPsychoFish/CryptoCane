@@ -20,7 +20,7 @@ The only Python in the repo is `scripts/connectivity_test.py` (stdlib-only excha
 | `.env.example` | config | — | `.gitignore` (already whitelists it) | reuse |
 | `Dockerfile` | infra | batch | — | none — greenfield |
 | `docker-compose.yml` | infra | service-orchestration | — | none — greenfield (RESEARCH §Pattern 5) |
-| `docker-entrypoint-initdb.d/00-roles.sql` | SQL/security | DDL | — | none — greenfield (RESEARCH §Pattern 1) |
+| `docker-entrypoint-initdb.d/00-roles.sh` | shell/security | DDL | — | none — greenfield (RESEARCH §Pattern 1) |
 | `alembic.ini`, `alembic/env.py` | config/migration | batch | — | none — greenfield (RESEARCH §Pattern 4) |
 | `alembic/versions/0001..0004_*.py` | migration | batch | — | none — greenfield (RESEARCH §Pattern 2–3) |
 | `app/__init__.py`, `app/domain/__init__.py` | package marker | — | — | trivial |
@@ -74,7 +74,7 @@ except Exception as e:  # noqa: BLE001 - report, don't crash the sweep
 
 | File | Role | Data Flow | Source of pattern |
 |---|---|---|---|
-| `docker-entrypoint-initdb.d/00-roles.sql` | security DDL | one-time | RESEARCH §Pattern 1 (3 roles, `ALTER DEFAULT PRIVILEGES`) |
+| `docker-entrypoint-initdb.d/00-roles.sh` | shell/security DDL | one-time | RESEARCH §Pattern 1 (3 roles, `cryptocane_test`, `ALTER DEFAULT PRIVILEGES`) |
 | `alembic/versions/0003_…upsert_closed.py` | migration | batch | RESEARCH §Pattern 2 (function + `REVOKE`/`GRANT` in one txn) |
 | `alembic/versions/0001..0002_*.py` | migration | batch | RESEARCH §Pattern 3 (DDL, `numeric(28,12)`, no `close_time` col) |
 | `alembic/versions/0004_seed_reference_data.py` | migration | batch upsert | RESEARCH §Pattern 3 (`ON CONFLICT DO UPDATE`, idempotent) |
@@ -93,7 +93,7 @@ except Exception as e:  # noqa: BLE001 - report, don't crash the sweep
 
 **SQL** — parameterised only; `op.execute()` raw SQL in migrations; no f-string SQL, including in the inspect CLI (Security Domain: injection threat).
 
-**Tests** — pytest + pytest-asyncio, `db` marker for Postgres-backed tests; guard tests connect via `INGEST_DATABASE_URL` and assert SQLSTATE, not "raises". (RESEARCH §Validation, Pitfalls 3–5.)
+**Tests** — pytest + pytest-asyncio, `db` marker for Postgres-backed tests; guard tests connect via `TEST_INGEST_DATABASE_URL` (→ `cryptocane_test`, never the dev DB) and assert SQLSTATE, not "raises". (RESEARCH §Validation, Pitfalls 3–5.)
 
 **Reuse (no edit):** `.gitignore` already has `.env`, `.env.*`, `!.env.example`, `__pycache__/`, `.pytest_cache/`, `.ruff_cache/`. Only add `.env.example` with empty placeholders; do not touch `.gitignore` unless a new artifact type appears (`uv.lock` must stay tracked).
 

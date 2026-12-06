@@ -84,7 +84,7 @@ Two additions Phase 1 needs that STACK.md does not pin: **`psycopg[binary]` is *
 
 ### Pattern 1: Three-role privilege model (roles created outside Alembic)
 
-`CREATE ROLE` needs a superuser, so it runs from `docker-entrypoint-initdb.d/00-roles.sql`, not from a migration. Alembic then runs as `cryptocane_owner`.
+`CREATE ROLE` needs a superuser, so it runs from `docker-entrypoint-initdb.d/00-roles.sh` (a `.sh` so passwords come from the environment), not from a migration. Alembic then runs as `cryptocane_owner`.
 
 ```sql
 -- 00-roles.sql (superuser, once per cluster)
@@ -312,7 +312,7 @@ Construct `BarView` only from a query ordered by `open_time` with a uniqueness a
 
 1. **`v_close > now()` with `v_close` NULL silently passes.** An unrecognised timeframe yields a NULL interval, `NULL > now()` is NULL, `IF NULL` is false → the row lands. Guard with the `IS NULL` raise *and* the `CHECK (timeframe IN …)`. This is the single most likely way this phase ships broken.
 2. **Function created but `EXECUTE` still public.** Default `PUBLIC` grant is real; verify with `has_function_privilege('cryptocane_app','public.upsert_closed(text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric)','EXECUTE')` returning false.
-3. **Tests connect as the owner**, so "direct INSERT fails" passes for the wrong reason or fails confusingly. The permission fixture must use `INGEST_DATABASE_URL` and assert SQLSTATE **42501** (`insufficient_privilege`), not just "raises".
+3. **Tests connect as the owner**, so "direct INSERT fails" passes for the wrong reason or fails confusingly. The permission fixture must use the real ingestion-role DSN — under tests, `TEST_INGEST_DATABASE_URL` (which points at `cryptocane_test`) — and assert SQLSTATE **42501** (`insufficient_privilege`), not just "raises".
 4. **`TRUNCATE` is a distinct privilege** from `DELETE`. Assert all four verbs (INSERT/UPDATE/DELETE/TRUNCATE) are denied; a test that only checks `INSERT` leaves a hole.
 5. **Test isolation needs the owner.** Ingest cannot clean up; the session fixture truncates as owner, then the test acts as ingest.
 6. **`depends_on` without `condition`** only waits for *start*, not readiness — the classic "api crash-loops because Postgres wasn't up yet".
