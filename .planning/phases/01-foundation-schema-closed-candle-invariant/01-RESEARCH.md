@@ -371,10 +371,10 @@ Host Python is 3.12.3 while the image targets 3.13 — harmless (Docker is the r
 | A2 | `DO NOTHING` (not `DO UPDATE`) is the right Phase 1 conflict action | Pattern 2 | Phase 2 needs an explicit correction path earlier than expected |
 | A3 | The seed can be an Alembic data revision rather than a CLI command | Pattern 3 | Minor: a CLI seed is equally acceptable under D-10 |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **"CLI command exiting non-zero" — which reading?** Success criterion 2 can mean (a) the CLI *attempts* an unclosed write and exits non-zero because the DB rejected it, or (b) a check command exits non-zero when the guard is *broken*. Recommendation: implement `python -m app.cli try-write-unclosed` as (a) — exit 3 with `rejected as required` — and add `--expect-reject` to invert the code to 0 for CI. Confirm with the user at plan review; it is a one-line difference but changes the phase gate.
-2. **Where do tests get Postgres?** D-08 leaves Compose vs testcontainers to the planner. Recommendation: Compose Postgres on port 55432 with a `cryptocane_test` database — no new dependency, and the permission test needs the same roles anyway.
+1. **"CLI command exiting non-zero" — which reading?** **RESOLVED — reading (a).** `python -m app.cli try-write-unclosed` attempts an unclosed write and exits **3** with `rejected as required`; `--expect-reject` inverts a 23514 rejection to exit **0** for CI (an unexpected success still exits **1**, any other error exits **2**). Adopted verbatim in plan 01-02 task 1 and its exit-code contract.
+2. **Where do tests get Postgres?** **RESOLVED — dev Compose Postgres on host port 55432.** Reuse the dev cluster and the real `cryptocane_owner` / `cryptocane_ingest` / `cryptocane_app` roles against the `cryptocane` database, truncating `candles` as owner between tests; no testcontainers and no new dependency. (Chosen over a separate `cryptocane_test` database to avoid CREATEDB grants — see plan 01-02 assumptions.) Adopted in plan 01-02 task 3 (`tests/conftest.py`).
 
 ## Sources
 
