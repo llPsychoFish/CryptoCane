@@ -92,9 +92,14 @@ CREATE ROLE cryptocane_owner  LOGIN PASSWORD :'owner_pw';
 CREATE ROLE cryptocane_ingest LOGIN PASSWORD :'ingest_pw';
 CREATE ROLE cryptocane_app    LOGIN PASSWORD :'app_pw';
 
+-- separate test database on the same instance (initdb/superuser only; CREATE DATABASE
+-- cannot run inside a transaction, so the shell wrapper guards it against re-run)
+CREATE DATABASE cryptocane_test OWNER cryptocane_owner;
+
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;              -- PG15+ hardening; already default
 GRANT  USAGE  ON SCHEMA public TO cryptocane_ingest, cryptocane_app;
 GRANT  CONNECT ON DATABASE cryptocane TO cryptocane_ingest, cryptocane_app;
+GRANT  CONNECT ON DATABASE cryptocane_test TO cryptocane_ingest, cryptocane_app;
 
 -- future functions created by the owner are not world-executable
 ALTER DEFAULT PRIVILEGES FOR ROLE cryptocane_owner IN SCHEMA public
@@ -120,7 +125,10 @@ CREATE FUNCTION public.upsert_closed(
   p_open numeric, p_high numeric, p_low numeric, p_close numeric, p_volume numeric
 ) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE v_close timestamptz := p_open_time + public.timeframe_interval(p_timeframe);
+DECLARE
+  v_close    timestamptz := p_open_time + public.timeframe_interval(p_timeframe);
+  v_open     numeric; v_high numeric; v_low numeric; v_close_stored numeric; v_volume numeric;
+  v_diff     text;
 BEGIN
   IF v_close IS NULL THEN                      -- unknown timeframe ⇒ interval NULL ⇒ '<' is NULL
     RAISE EXCEPTION 'unknown timeframe %', p_timeframe USING ERRCODE = 'check_violation';
@@ -129,6 +137,26 @@ BEGIN
     RAISE EXCEPTION 'unclosed bar: % % % closes % (now %)',
       p_exchange, p_instrument, p_timeframe, v_close, now() USING ERRCODE = 'check_violation';
   END IF;
+  -- Append-only: compare, warn on drift, never overwrite.
+  SELECT c.open, c.high, c.low, c.close, c.volume
+    INTO v_open, v_high, v_low, v_close_stored, v_volume
+    FROM public.candles c
+   WHERE c.exchange = p_exchange AND c.instrument = p_instrument
+     AND c.timeframe = p_timeframe AND c.open_time = p_open_time;
+  IF FOUND THEN
+    v_diff := concat_ws(', ',
+      CASE WHEN v_open         IS DISTINCT FROM p_open    THEN 'open'   END,
+      CASE WHEN v_high         IS DISTINCT FROM p_high    THEN 'high'   END,
+      CASE WHEN v_low          IS DISTINCT FROM p_low     THEN 'low'    END,
+      CASE WHEN v_close_stored IS DISTINCT FROM p_close   THEN 'close'  END,
+      CASE WHEN v_volume       IS DISTINCT FROM p_volume  THEN 'volume' END);
+    IF v_diff <> '' THEN
+      RAISE WARNING 'upsert_closed mismatch for (%) % % @ %: differing column(s) [%]',
+        p_exchange, p_instrument, p_timeframe, p_open_time, v_diff;
+    END IF;
+  END IF;
+  -- Race-safety unchanged: a concurrent insert between the SELECT and this INSERT
+  -- may skip the mismatch warning; ON CONFLICT still prevents any overwrite. Acceptable.
   INSERT INTO public.candles
     (exchange, instrument, timeframe, open_time, open, high, low, close, volume)
   VALUES (p_exchange, p_instrument, p_timeframe, p_open_time,
@@ -151,7 +179,7 @@ Facts this leans on, all from the official docs:
 
 **`now()` vs `clock_timestamp()`:** `now()` is the transaction timestamp, constant for the whole transaction. Use it deliberately — a batch of inserts in one transaction is judged against one instant, so a slow batch cannot half-accept a bar. Do **not** add a caller-supplied `p_as_of` parameter: that is a documented bypass (caller passes the future). Tests exercise the boundary by choosing bar timestamps relative to real `now()`.
 
-**`DO NOTHING` vs `DO UPDATE`:** recommend `DO NOTHING` for Phase 1 (history is append-only; a replayed live bar cannot silently rewrite a stored one). If Phase 2 needs REST-corrected bytes for a bar the WS wrote first, add a separate `p_overwrite boolean DEFAULT false` and record it — do not make overwrite the default.
+**`DO NOTHING` vs `DO UPDATE`:** use `DO NOTHING` for Phase 1 (history is append-only; a replayed live bar cannot silently rewrite a stored one). To keep drift observable without overwriting, the function first `SELECT`s the stored row and `RAISE WARNING`s the key plus any differing OHLCV columns; it never `UPDATE`s. A concurrent insert between that `SELECT` and the `INSERT` may skip the warning — accepted, because `ON CONFLICT DO NOTHING` still guarantees no overwrite. If Phase 2 needs REST-corrected bytes for a bar the WS wrote first, add a separate `p_overwrite boolean DEFAULT false` and record it — do not make overwrite the default.
 
 ### Pattern 3: Schema DDL (D-01..D-06, D-10)
 
@@ -312,6 +340,7 @@ Construct `BarView` only from a query ordered by `open_time` with a uniqueness a
 | DATA-02 | `upsert_closed` with `open_time = now()` (bar still open) raises `check_violation` (23514) | integration | `...::test_unclosed_bar_rejected -x` | ❌ Wave 0 |
 | DATA-02 | unknown timeframe rejected (not silently inserted) | integration | `...::test_unknown_timeframe_rejected -x` | ❌ Wave 0 |
 | DATA-02 | re-insert identical candle → `count(*)` unchanged, function returns false | integration | `...::test_upsert_idempotent -x` | ❌ Wave 0 |
+| DATA-02 | re-insert changed OHLCV → stored row unchanged, WARNING surfaced | integration | `...::test_upsert_mismatch_warns -x` | ❌ Wave 0 |
 | DATA-02 | `EXECUTE` not held by `cryptocane_app` / `PUBLIC` | integration | `...::test_execute_privilege_only_ingest -x` | ❌ Wave 0 |
 | DATA-02 | `BarView.as_of(t)` excludes bar closing after `t`, includes bar closing at `t` | unit | `pytest tests/unit/test_bars.py -q` | ❌ Wave 0 |
 | DATA-02 | CLI attempt exits non-zero on rejection | integration | `pytest tests/integration/test_cli.py::test_cli_unclosed_exits_nonzero -x` | ❌ Wave 0 |
@@ -326,8 +355,8 @@ Construct `BarView` only from a query ordered by `open_time` with a uniqueness a
 - **Phase gate:** full suite green **and** `docker compose up -d --wait` exit 0 **and** `python -m app.cli inspect` prints rows
 
 ### Wave 0 Gaps
-- [ ] `tests/conftest.py` — owner-role DSN session fixture, ingest-role connection fixture, truncate-between-tests
-- [ ] `docker-compose.yml` + `tests/docker-compose.test.yml` (or reuse dev Postgres on a distinct port)
+- [ ] `tests/conftest.py` — `TEST_*` DSN fixtures against `cryptocane_test`, session `alembic upgrade head` on the test DB, `current_database()` safety assertion, truncate-between-tests
+- [ ] `docker-entrypoint-initdb.d/00-roles.sh` creates the separate `cryptocane_test` database (same cluster, port 55432); `.env.example` carries the `TEST_*` DSNs
 - [ ] `pyproject.toml` pytest config with a `db` marker
 - [ ] `tests/unit/test_bars.py`, `tests/integration/test_guard.py`, `test_health.py`, `test_cli.py`
 
@@ -374,7 +403,7 @@ Host Python is 3.12.3 while the image targets 3.13 — harmless (Docker is the r
 ## Open Questions (RESOLVED)
 
 1. **"CLI command exiting non-zero" — which reading?** **RESOLVED — reading (a).** `python -m app.cli try-write-unclosed` attempts an unclosed write and exits **3** with `rejected as required`; `--expect-reject` inverts a 23514 rejection to exit **0** for CI (an unexpected success still exits **1**, any other error exits **2**). Adopted verbatim in plan 01-02 task 1 and its exit-code contract.
-2. **Where do tests get Postgres?** **RESOLVED — dev Compose Postgres on host port 55432.** Reuse the dev cluster and the real `cryptocane_owner` / `cryptocane_ingest` / `cryptocane_app` roles against the `cryptocane` database, truncating `candles` as owner between tests; no testcontainers and no new dependency. (Chosen over a separate `cryptocane_test` database to avoid CREATEDB grants — see plan 01-02 assumptions.) Adopted in plan 01-02 task 3 (`tests/conftest.py`).
+2. **Where do tests get Postgres?** **RESOLVED — a separate `cryptocane_test` database on the same Compose Postgres instance (host port 55432).** The init script creates `cryptocane_test` (owner `cryptocane_owner`, CONNECT for `cryptocane_ingest`/`cryptocane_app`); tests use only the `TEST_DATABASE_URL` / `TEST_INGEST_DATABASE_URL` / `TEST_APP_DATABASE_URL` DSNs, a session fixture runs `alembic upgrade head` against the test DB, and every connection asserts `current_database() = 'cryptocane_test'` before any TRUNCATE/write. Truncate `candles` as owner between tests. No testcontainers and no new dependency. This replaces the earlier idea of reusing the dev `cryptocane` DB: a test run must never be able to wipe Phase 2's backfilled history. Adopted in plan 01-01 (`00-roles.sh`, `.env.example`) and plan 01-02 task 3 (`tests/conftest.py`).
 
 ## Sources
 
