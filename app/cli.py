@@ -3,13 +3,20 @@
 
 Subcommands each use the least-privilege DSN for their job:
 
-    inspect       app role  (APP_DATABASE_URL)     SELECT only
-    write-sample  ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
-    seed          owner role (DATABASE_URL)         idempotent reference data
+    inspect           app role  (APP_DATABASE_URL)     SELECT only
+    write-sample      ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
+    try-write-unclosed ingest role (INGEST_DATABASE_URL) deliberate guard rejection
+    seed              owner role (DATABASE_URL)         idempotent reference data
+
+`try-write-unclosed` drives the real database guard end-to-end and encodes the
+exit contract (RESEARCH Open Question #1): a 23514 rejection exits 3, an
+unexpected insert success (guard broken) exits 1, any other error exits 2, and
+`--expect-reject` inverts only the rejection case to 0 for CI.
 
 Usage:
     python -m app.cli inspect
     python -m app.cli write-sample
+    python -m app.cli try-write-unclosed [--expect-reject]
     python -m app.cli seed
 """
 from __future__ import annotations
@@ -20,9 +27,19 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app.db import app_engine, ingest_engine, owner_engine
 from app.seed import apply_seed
+
+# Exit-code contract for `try-write-unclosed` (documented in the SUMMARY).
+EXIT_OK = 0
+EXIT_UNEXPECTED_SUCCESS = 1  # an unclosed bar landed — the guard is broken
+EXIT_OTHER_ERROR = 2  # connection/config/unknown error
+EXIT_REJECTED = 3  # the guard rejected the unclosed bar as required
+
+# SQLSTATE raised by `upsert_closed`'s `USING ERRCODE = 'check_violation'`.
+CHECK_VIOLATION = "23514"
 
 INSPECT_SQL = """
 SELECT exchange,
@@ -47,6 +64,22 @@ SELECT (SELECT count(*) FROM public.exchanges)          AS exchanges,
        (SELECT count(*) FROM public.instruments)        AS instruments,
        (SELECT count(*) FROM public.instrument_symbols) AS instrument_symbols
 """
+
+
+def decide_exit_code(*, rejected: bool, succeeded: bool, expect_reject: bool) -> int:
+    """Map a ``try-write-unclosed`` outcome to a CLI exit code (pure, testable).
+
+    Contract (RESEARCH Open Question #1):
+
+    * the guard rejected the bar with SQLSTATE 23514 -> 3 (0 with ``--expect-reject``)
+    * the insert unexpectedly succeeded (guard broken) -> 1 (never inverted)
+    * any other error -> 2
+    """
+    if rejected:
+        return EXIT_OK if expect_reject else EXIT_REJECTED
+    if succeeded:
+        return EXIT_UNEXPECTED_SUCCESS
+    return EXIT_OTHER_ERROR
 
 
 async def _inspect() -> int:
@@ -96,6 +129,60 @@ async def _write_sample() -> int:
     return 0
 
 
+async def _try_write_unclosed(expect_reject: bool) -> int:
+    """Attempt to write a bar that is still open at ``now()`` via the real guard.
+
+    The bar's ``open_time`` is the start of the current UTC hour, so its computed
+    close (``open_time + 1h``) is strictly after ``now()`` and the SECURITY DEFINER
+    guard must reject it with SQLSTATE 23514. The ingest role can only reach
+    ``candles`` through ``upsert_closed``, so a successful insert would mean the
+    guard is broken.
+    """
+    engine = ingest_engine()
+    now = datetime.now(UTC)
+    open_time = now.replace(minute=0, second=0, microsecond=0)  # closes at +1h > now
+    params = {
+        "exchange": "binance",
+        "instrument": "BTC/USDT",
+        "timeframe": "1h",
+        "open_time": open_time,
+        "open": Decimal("100000"),
+        "high": Decimal("100500"),
+        "low": Decimal("99500"),
+        "close": Decimal("100200"),
+        "volume": Decimal("12.345"),
+    }
+    try:
+        async with engine.begin() as conn:
+            inserted = (await conn.execute(text(UPSERT_SQL), params)).scalar_one()
+    except DBAPIError as exc:
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        if sqlstate == CHECK_VIOLATION:
+            print("rejected as required")
+        else:
+            print(
+                "try-write-unclosed: unexpected database error "
+                f"(sqlstate={sqlstate}): {exc.orig}"
+            )
+        return decide_exit_code(
+            rejected=(sqlstate == CHECK_VIOLATION),
+            succeeded=False,
+            expect_reject=expect_reject,
+        )
+    except Exception as exc:  # noqa: BLE001 - contract: any other error -> exit 2
+        print(f"try-write-unclosed: unexpected error: {exc!r}")
+        return EXIT_OTHER_ERROR
+    finally:
+        await engine.dispose()
+
+    print(
+        "try-write-unclosed: GUARD BROKEN — an unclosed bar was accepted "
+        f"(upsert_closed returned {inserted}); "
+        f"key=binance BTC/USDT 1h @ {open_time.isoformat()}"
+    )
+    return decide_exit_code(rejected=False, succeeded=True, expect_reject=expect_reject)
+
+
 async def _seed() -> int:
     engine = owner_engine()
     try:
@@ -121,6 +208,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "write-sample", help="write one closed 1h candle via upsert_closed (ingest role)"
     )
+    try_write = sub.add_parser(
+        "try-write-unclosed",
+        help="attempt an unclosed candle write; exits 3 when rejected (ingest role)",
+    )
+    try_write.add_argument(
+        "--expect-reject",
+        action="store_true",
+        help="exit 0 on the expected 23514 rejection (for CI)",
+    )
     sub.add_parser("seed", help="idempotently seed reference data (owner role)")
 
     args = parser.parse_args(argv)
@@ -129,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_inspect())
     if args.command == "write-sample":
         return asyncio.run(_write_sample())
+    if args.command == "try-write-unclosed":
+        return asyncio.run(_try_write_unclosed(args.expect_reject))
     if args.command == "seed":
         return asyncio.run(_seed())
 
