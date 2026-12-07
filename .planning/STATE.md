@@ -4,16 +4,16 @@ milestone: v1.0
 milestone_name: milestone
 current_phase: 01
 current_phase_name: Foundation, Schema & Closed-Candle Invariant
-status: executing
-stopped_at: Completed 01-02-PLAN.md (CLI exit contract + BarView + guard tests)
-last_updated: "2026-12-07T13:55:07.631Z"
+status: verifying
+stopped_at: Completed 01-03-PLAN.md (four services healthy, /health DB probe, secret hygiene)
+last_updated: "2026-12-07T14:11:06.829Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 1
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 3
-  completed_plans: 2
+  completed_plans: 3
 ---
 
 # Project State
@@ -29,10 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 Phase: 01 (Foundation, Schema & Closed-Candle Invariant) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-07 — Phase 01 execution started
 
-Progress: [███████░░░] 67%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Progress: [███████░░░] 67%
 |------|----------|-------|-------|
 | Phase 01 P01 | 20 | 2 tasks | 21 files |
 | Phase 01 P02 | 30 | 3 tasks | 12 files |
+| Phase 01 P03 | 18 | 3 tasks | 13 files |
 
 ## Accumulated Context
 
@@ -80,6 +81,10 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 01-02: try-write-unclosed exit contract 23514->3 (0 with --expect-reject), unexpected success->1, other->2; pure decide_exit_code.
 - [Phase ?]: 01-02: tests run only on cryptocane_test via TEST_* DSNs; pre-Alembic DB-name check + per-connection current_database() guard.
 - [Phase ?]: 01-02: privilege tests act as the real role (SELECT ok / DML 42501; has_function_privilege(current_user,...)); PUBLIC-EXECUTE via aclexplode.
+- [Phase ?]: 01-03: /health and python -m app.healthcheck share one schema probe (reachable AND candles + upsert_closed); 503/exit 1 unless both exist, never a bare SELECT 1.
+- [Phase ?]: 01-03: Settings DSNs optional so a container boots with only its own role; app/db accessors raise at use; api/jobs get APP_DATABASE_URL, ingest INGEST_DATABASE_URL, only Alembic/cli seed use owner DATABASE_URL.
+- [Phase ?]: 01-03: container DSNs use postgres:5432 while host .env keeps localhost:55432; postgres data volume preserved across up --build (dev DB intact).
+- [Phase ?]: 01-03: secret scan matches credential values (literal assignment or DSN password), line-by-line so empty KEY= and ${...}/<...> placeholders do not false-positive.
 
 ### Pending Todos
 
@@ -129,6 +134,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-07T13:55:07.610Z
-Stopped at: Completed 01-02-PLAN.md (CLI exit contract + BarView + guard tests)
+Last session: 2026-12-07T14:11:06.752Z
+Stopped at: Completed 01-03-PLAN.md (four services healthy, /health DB probe, secret hygiene)
 Resume file: None

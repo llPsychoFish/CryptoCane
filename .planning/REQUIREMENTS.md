@@ -71,10 +71,10 @@ Requirements for the initial personal release. Each maps to exactly one roadmap 
 
 ### Operations
 
-- [ ] **OPS-01**: Project runs locally via Docker Compose with `api`, `ingest`, `jobs` and `postgres` services
+- [x] **OPS-01**: Project runs locally via Docker Compose with `api`, `ingest`, `jobs` and `postgres` services
 - [ ] **OPS-02**: Backend, workers and Postgres deploy to a VPS, and the dashboard deploys to Netlify
 - [ ] **OPS-03**: System stores crypto news headlines with timestamps in the background (no sentiment scoring in v1)
-- [ ] **OPS-04**: All secrets live in a gitignored `.env`; the repository stays private
+- [x] **OPS-04**: All secrets live in a gitignored `.env`; the repository stays private
 - [ ] **OPS-05**: A runnable pre-launch checklist covers no missing candles, cross-exchange agreement, alerts firing, and hand-verified backtest results
 - [ ] **OPS-06**: Database is backed up on a schedule to storage off the VPS, with a tested restore procedure
 
@@ -170,10 +170,10 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 | PAPER-05 | Phase 8 | Pending |
 | PAPER-06 | Phase 8 | Pending |
 | PAPER-07 | Phase 8 | Pending |
-| OPS-01 | Phase 1 | Pending |
+| OPS-01 | Phase 1 | Complete |
 | OPS-02 | Phase 7 | Pending |
 | OPS-03 | Phase 3 | Pending |
-| OPS-04 | Phase 1 | Pending |
+| OPS-04 | Phase 1 | Complete |
 | OPS-05 | Phase 7 | Pending |
 | OPS-06 | Phase 7 | Pending |
 

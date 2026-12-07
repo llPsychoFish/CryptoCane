@@ -54,7 +54,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Artifact**: `docker compose up` + `alembic upgrade head` + `app.cli inspect` output against a local Postgres.
 **Research**: light — skeleton, schema and invariant are fully specified by the research architecture document; no research-phase needed.
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans executed
 **Wave 1**
 
 - [x] 01-01-PLAN.md — Postgres roles, final schema, seed, and the `upsert_closed` guard (tracer: one candle through the guard → `inspect`)
@@ -65,7 +65,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 01-03-PLAN.md — Boot: `api`/`ingest`/`jobs`/`postgres` healthy in one command, `/health` DB probe, secret hygiene
+- [x] 01-03-PLAN.md — Boot: `api`/`ingest`/`jobs`/`postgres` healthy in one command, `/health` DB probe, secret hygiene
 
 ### Phase 2: Historical Ingest, Screener & Cross-Exchange Validation
 
@@ -198,7 +198,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation, Schema & Closed-Candle Invariant | 2/3 | In Progress|  |
+| 1. Foundation, Schema & Closed-Candle Invariant | 3/3 | In Progress|  |
 | 2. Historical Ingest, Screener & Cross-Exchange Validation | 0/TBD | Not started | - |
 | 3. Live Streaming, Gap Repair & Health Alerts | 0/TBD | Not started | - |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |
