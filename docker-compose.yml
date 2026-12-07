@@ -37,12 +37,38 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    healthcheck:
+    healthcheck: &db_health
       test: ["CMD", "python", "-m", "app.healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # Streaming ingest process (Phase 1: idle heartbeat as the ingest role).
+  ingest:
+    build: .
+    image: cryptocane-app:local
+    command: ["python", "-m", "app.workers.ingest"]
+    environment:
+      INGEST_DATABASE_URL: postgresql+asyncpg://cryptocane_ingest:${INGEST_PASSWORD}@postgres:5432/cryptocane
+      HEALTHCHECK_DATABASE_URL: postgresql+asyncpg://cryptocane_ingest:${INGEST_PASSWORD}@postgres:5432/cryptocane
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *db_health
+
+  # Scheduled-jobs process (Phase 1: idle heartbeat as the app role).
+  jobs:
+    build: .
+    image: cryptocane-app:local
+    command: ["python", "-m", "app.workers.jobs"]
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
+      HEALTHCHECK_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck: *db_health
 
 volumes:
   pgdata:
