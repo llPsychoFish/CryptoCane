@@ -46,13 +46,16 @@ created: 2026-12-06
 | 01-02-03 | 01-02 | 2 | DATA-02 | T-01-01 | ingest role `UPDATE`/`DELETE`/`TRUNCATE` denied | integration | `pytest tests/integration/test_guard.py::test_direct_update_delete_truncate_denied -x` | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | T-01-02 | `upsert_closed` rejects a bar still open at `now()` (23514) | integration | `pytest tests/integration/test_guard.py::test_unclosed_bar_rejected -x` | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | T-01-02 | unknown timeframe rejected, not silently inserted (NULL-interval trap) | integration | `pytest tests/integration/test_guard.py::test_unknown_timeframe_rejected -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | T-01-02 | any NULL data argument rejected with 23514 before interval math | integration | `pytest tests/integration/test_guard.py::test_null_input_rejected -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | DATA-02 | — | SQL function, CHECK constraint, and Python agree on timeframes | integration | `pytest tests/integration/test_guard.py::test_timeframe_mappings_agree -x` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 01-02 | 2 | OPS-01 | — | owner-created tables are SELECT-only for runtime roles | integration | `pytest tests/integration/test_guard.py::test_default_privileges_future_table -x` | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | — | re-insert identical candle leaves `count(*)` unchanged, returns false | integration | `pytest tests/integration/test_guard.py::test_upsert_idempotent -x` | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | T-01-12 | re-insert changed OHLCV leaves row unchanged + surfaces WARNING | integration | `pytest tests/integration/test_guard.py::test_upsert_mismatch_warns -x` | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | — | session refuses to run unless `current_database() = 'cryptocane_test'` | integration | `pytest tests/integration/test_guard.py -q` (conftest session guard) | ❌ W0 | ⬜ pending |
 | 01-02-03 | 01-02 | 2 | DATA-02 | T-01-03 | `EXECUTE` held only by ingest (not `PUBLIC`, not app role) | integration | `pytest tests/integration/test_guard.py::test_execute_privilege_only_ingest -x` | ❌ W0 | ⬜ pending |
 | 01-02-02 | 01-02 | 2 | DATA-02 | T-01-04 | `BarView.as_of(t)` excludes bar closing after `t`, includes bar closing at `t` | unit | `pytest tests/unit/test_bars.py -q` | ❌ W0 | ⬜ pending |
 | 01-02-01 | 01-02 | 2 | DATA-02 | — | CLI unclosed-write attempt exits non-zero on rejection | integration | `pytest tests/integration/test_cli.py::test_cli_unclosed_exits_nonzero -x` | ❌ W0 | ⬜ pending |
-| 01-03-01 | 01-03 | 3 | OPS-01 | — | `/health` returns 503 when engine points at a dead port | integration | `pytest tests/integration/test_health.py -x` | ❌ W0 | ⬜ pending |
+| 01-03-01 | 01-03 | 3 | OPS-01 | — | `/health` returns 503 when engine points at a dead port **or** a DB missing `candles`/`upsert_closed` | integration | `pytest tests/integration/test_health.py -x` | ❌ W0 | ⬜ pending |
 | 01-03-02 | 01-03 | 3 | OPS-01 | — | all four services healthy in one command | smoke (manual/CI) | `docker compose up -d --build --wait --wait-timeout 120` → exit 0 | ❌ W0 | ⬜ pending |
 | 01-01-01 | 01-01 | 1 | OPS-01 | — | Alembic upgrades an empty DB to head | integration | `alembic upgrade head && alembic current` | ❌ W0 | ⬜ pending |
 | 01-03-03 | 01-03 | 3 | OPS-04 | T-01-05 | `.env` ignored, `.env.example` committed, no secret in tracked files | unit | `pytest tests/unit/test_secrets.py -q` (wraps `git check-ignore` + grep scan) | ❌ W0 | ⬜ pending |
@@ -63,7 +66,7 @@ created: 2026-12-06
 
 ## Wave 0 Requirements
 
-- [ ] `tests/conftest.py` — `TEST_*` DSN session fixtures (owner/ingest/app) against `cryptocane_test`, session `alembic upgrade head` on the test DB, `current_database() = 'cryptocane_test'` safety assertion before any TRUNCATE/write, truncate-between-tests as owner
+- [ ] `tests/conftest.py` — `TEST_*` DSN session fixtures (owner/ingest/app) against `cryptocane_test`, **DSN database-name assertion (`== cryptocane_test`) before Alembic runs**, session `alembic upgrade head` on the test DB, `current_database() = 'cryptocane_test'` safety assertion on every connection before any TRUNCATE/write, truncate-between-tests as owner
 - [ ] `docker-entrypoint-initdb.d/00-roles.sh` creates the separate `cryptocane_test` database (+ CONNECT/USAGE grants); `.env.example` carries `TEST_DATABASE_URL` / `TEST_INGEST_DATABASE_URL` / `TEST_APP_DATABASE_URL`
 - [ ] `pyproject.toml` pytest config with a `db` marker
 - [ ] `tests/unit/test_bars.py`, `tests/unit/test_secrets.py`

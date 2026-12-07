@@ -5,8 +5,8 @@ milestone_name: milestone
 current_phase: 1
 current_phase_name: Foundation, Schema & Closed-Candle Invariant
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-12-06T07:23:08.961Z"
+stopped_at: Phase 1 plans patched after review; ready to execute
+last_updated: "2026-12-07T00:00:00.000Z"
 last_activity: 2026-12-05
 last_activity_desc: Roadmap created and reordered; 47 v1 requirements mapped across 8 phases (deploy now precedes paper trading; alerts and headline capture moved to Phases 3/4)
 progress:
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 Phase: 1 of 8 (Foundation, Schema & Closed-Candle Invariant)
 Plan: 0 of TBD in current phase
 Status: Ready to execute
-Last activity: 2026-12-05 — Roadmap created and reordered; 47 v1 requirements mapped across 8 phases (deploy now precedes paper trading; alerts and headline capture moved to Phases 3/4)
+Last activity: 2026-12-07 — Phase 1 plans patched after a plan-level review (8 hardening items); Phase 2 backfill privilege constraint recorded (staging + definer function, no COPY into candles)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -68,6 +68,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - Deploy-before-paper-trading: Phase 7 (Deploy & Operations) must pass its pre-launch checklist and tested off-VPS restore before the 1–3 month Phase 8 paper-trading clock starts, so the test runs unattended on a deployed, backed-up system.
 - Alerts and headline capture move early: Phase 3 owns both health-alert detection and Telegram delivery (DATA-09, ALERT-02, ALERT-03) plus background headline storage (OPS-03); Phase 4 adds signal alerts (ALERT-01) on the same notifier and cooldown.
 - `.planning/research/SUMMARY.md` reconciled to the final 8-phase order (deploy before paper trading; alerts/headlines in Phases 3–4) so research and planning agents cannot follow the old sequence.
+- Phase 1 plans hardened after a plan-level review (2026-12-07): test-DSN name check precedes Alembic; NULL-input gate in `upsert_closed`; ownership/superuser assertions in `verify_roles.sql`; SELECT-only default privileges for future tables; `/health` checks `candles` + `upsert_closed`; integer epoch-ms math; a timeframe mapping-agreement test; and no explicit `BEGIN`/`COMMIT` in the migration (Alembic owns the transaction). Cross-exchange mismatch table deferred to Phase 3.
 
 ### Pending Todos
 
@@ -79,7 +80,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 ### Blockers/Concerns
 
 - **Phase 2:** Local connectivity check passed 2026-12-05 (all three exchanges reachable; see Verification Log). Remaining: rerun from the chosen VPS region before Phase 7 and keep a fallback order (Bybit/OKX) in case Binance is geo-blocked there.
-- **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier.
+- **Phase 2 backfill privilege constraint (carry-forward from the Phase 1 plan review):** the historical backfill must **not** require `INSERT` on `candles`, and must **not** `COPY` directly into `candles`. The research notes recommend `COPY` for speed, but that would need exactly the DML privilege Phase 1 removes. Load raw exchange rows into a staging table, then insert only closed candles into `candles` through a `SECURITY DEFINER` function (the same pattern as `upsert_closed`). This keeps the Phase 1 guarantee — no runtime role can write `candles` directly — intact through Phase 2.
+- **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier. Also add the cross-exchange mismatch table here (deferred from the Phase 1 review): persist disagreements between exchanges' candles rather than only emitting the `upsert_closed` WARNING.
 - **Phase 5:** Metric formulas (Sharpe annualization, drawdown/compounding, intrabar stop-vs-target) are requirements but not yet formulas — pin them with hand-computed fixtures.
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
 - **Phase 7:** VPS + Netlify deployment and off-VPS backup restore must be proven (not assumed) before Phase 8 starts; verify VPS clock drift and backup storage/restore during implementation.

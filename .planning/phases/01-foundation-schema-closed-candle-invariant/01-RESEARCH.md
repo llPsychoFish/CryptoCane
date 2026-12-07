@@ -49,7 +49,7 @@ Phase 1 is not research-heavy in the stack sense — the architecture is already
 2. **`SECURITY DEFINER` needs `SET search_path` *and* an explicit `REVOKE … FROM PUBLIC` in the same transaction**, because PostgreSQL grants `EXECUTE` to `PUBLIC` on new functions by default. Both requirements are stated in the official `CREATE FUNCTION` docs.
 3. **`docker compose up --wait` is the "one command verifies every healthcheck" primitive** — it exits non-zero if any service with a healthcheck is not healthy, and is the same condition `depends_on: condition: service_healthy` uses.
 
-**Primary recommendation:** build the guard as `cryptocane_owner` (DDL only), `cryptocane_ingest` (EXECUTE on `upsert_closed` + SELECT), `cryptocane_app` (SELECT only); create tables/functions/grants in one Alembic revision authored with `op.execute`; make every one of `api`/`ingest`/`jobs` healthcheck by executing `SELECT 1` against Postgres.
+**Primary recommendation:** build the guard as `cryptocane_owner` (DDL only), `cryptocane_ingest` (EXECUTE on `upsert_closed` + SELECT), `cryptocane_app` (SELECT only); create tables/functions/grants in one Alembic revision authored with `op.execute`; make every one of `api`/`ingest`/`jobs` healthcheck by probing that `public.candles` and `public.upsert_closed` exist (a bare `SELECT 1` only proves connectivity).
 
 ## Architectural Responsibility Map
 
@@ -104,6 +104,12 @@ GRANT  CONNECT ON DATABASE cryptocane_test TO cryptocane_ingest, cryptocane_app;
 -- future functions created by the owner are not world-executable
 ALTER DEFAULT PRIVILEGES FOR ROLE cryptocane_owner IN SCHEMA public
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
+-- future tables created by the owner are readable but never writable by runtime roles
+-- (prevents a later phase from "fixing" zero access with a broad GRANT ALL, which
+-- would restore write access to candles)
+ALTER DEFAULT PRIVILEGES FOR ROLE cryptocane_owner IN SCHEMA public
+  GRANT SELECT ON TABLES TO cryptocane_ingest, cryptocane_app;
 ```
 
 Sources: `REVOKE CREATE ON SCHEMA public` `[CITED: postgresql.org/docs/15/ddl-schemas.html]`; the `ALTER DEFAULT PRIVILEGES … REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` form is verbatim from the docs `[VERIFIED: postgresql.org/docs/current/sql-alterdefaultprivileges.html]`.
@@ -126,10 +132,19 @@ CREATE FUNCTION public.upsert_closed(
 ) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
-  v_close    timestamptz := p_open_time + public.timeframe_interval(p_timeframe);
+  v_close    timestamptz;
   v_open     numeric; v_high numeric; v_low numeric; v_close_stored numeric; v_volume numeric;
   v_diff     text;
 BEGIN
+  -- Reject NULL inputs before any interval math: a NULL open_time or timeframe would
+  -- make v_close NULL and masquerade as the "unknown timeframe" path, while NULL
+  -- numerics would bypass the NOT NULL intent via a confusing failure. One explicit gate.
+  IF p_exchange IS NULL OR p_instrument IS NULL OR p_timeframe IS NULL OR p_open_time IS NULL
+     OR p_open IS NULL OR p_high IS NULL OR p_low IS NULL OR p_close IS NULL OR p_volume IS NULL THEN
+    RAISE EXCEPTION 'upsert_closed rejects NULL input (exchange=%, instrument=%, timeframe=%, open_time=%)',
+      p_exchange, p_instrument, p_timeframe, p_open_time USING ERRCODE = 'check_violation';
+  END IF;
+  v_close := p_open_time + public.timeframe_interval(p_timeframe);
   IF v_close IS NULL THEN                      -- unknown timeframe ⇒ interval NULL ⇒ '<' is NULL
     RAISE EXCEPTION 'unknown timeframe %', p_timeframe USING ERRCODE = 'check_violation';
   END IF;
@@ -165,10 +180,11 @@ BEGIN
   RETURN FOUND;                                 -- true ⇔ a new row landed
 END $$;
 
-BEGIN;  -- docs: create and privilege-set in one transaction to avoid a PUBLIC window
+-- No explicit BEGIN/COMMIT: Alembic runs the whole revision in one transaction, so the
+-- CREATE and the REVOKE/GRANT are already atomic. Emitting BEGIN/COMMIT inside the
+-- revision would fight Alembic's transaction control.
 REVOKE ALL ON FUNCTION public.upsert_closed(text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.upsert_closed(text,text,text,timestamptz,numeric,numeric,numeric,numeric,numeric) TO cryptocane_ingest;
-COMMIT;
 ```
 
 Facts this leans on, all from the official docs:
@@ -266,13 +282,13 @@ services:
 
 `pg_isready` returns exit 0 when accepting connections and 1 when rejecting `[VERIFIED: postgresql.org/docs/15/app-pg-isready.html]`. `depends_on: {condition: service_healthy}` is the documented long-form dependency `[VERIFIED: github.com/docker/compose — internal/e2e/testdata/TestUpInteractiveWaitsForHealthy/compose.yaml]`. `docker compose up --wait` "exits once the services are running or healthy" and fails with `application not healthy after <timeout>` if they are not `[VERIFIED: github.com/docker/compose — docs/reference/compose_up.md, pkg/compose/up.go]`.
 
-**Do not use `pg_isready` in the Python containers** — the slim Python image has no Postgres client. `python -m app.healthcheck` runs `SELECT 1` via asyncpg with a 3 s wait, exit 0/1. That is a *dependency* check, not liveness, which is what D-09 demands.
+**Do not use `pg_isready` in the Python containers** — the slim Python image has no Postgres client. `python -m app.healthcheck` runs the schema probe (reachable AND `candles` + `upsert_closed` exist) with a 3 s wait, exit 0/1. That is a *dependency* check, not liveness, which is what D-09 demands.
 
 Honest limitation: Docker healthchecks do not restart containers; a container that goes unhealthy mid-run stays running. `--wait` catches boot failure only. Continuous detection is Phase 3's dead-man's-switch — note this in the plan rather than promising more than Compose does.
 
 ### Pattern 6: `GET /health` and secret hygiene
 
-`/health` must attempt `SELECT 1` and return `503` with `{"db": "down"}` on failure, `200 {"db":"ok"}` only on success. A route returning static `200 {"status":"ok"}` satisfies success criterion 1 but violates D-09's intent — plan the DB probe and a test that points the engine at a dead port.
+`/health` must run the schema probe and return `503` with `{"db": "down"}` on failure, `200 {"db":"ok"}` only when the DB is reachable **and** `candles`/`upsert_closed` exist. A route returning static `200 {"status":"ok"}` satisfies success criterion 1 but violates D-09's intent — plan the DB probe and tests that point the engine at a dead port and at a reachable database without the phase schema.
 
 `.env` is already ignored: `.env` and `.env.*` appear at `.gitignore:10-11` `[VERIFIED: .gitignore:10-11]`, and `git check-ignore .env` exits 0 on this repo `[VERIFIED: shell, 2026-12-06]`. Commit `.env.example` with empty placeholders and add a CI/step check `! git grep -nE 'PASSWORD|TOKEN|dsn://[^:]+:[^@]+@' -- ':!.env.example'`.
 

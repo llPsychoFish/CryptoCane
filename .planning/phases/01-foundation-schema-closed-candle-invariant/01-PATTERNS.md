@@ -55,7 +55,7 @@ COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"]
 OUT = os.environ.get("CONNECTIVITY_OUT", "/tmp/opencode/connectivity_results.json")
 ```
 
-**`main() -> int` returning an exit code, invoked via `SystemExit`** (lines 136, 158–171) — this is exactly the shape `app/healthcheck.py` needs (exit 0/1 on `SELECT 1`) and `app/cli.py` needs (exit 3 on rejection, `--expect-reject` inverts):
+**`main() -> int` returning an exit code, invoked via `SystemExit`** (lines 136, 158–171) — this is exactly the shape `app/healthcheck.py` needs (exit 0/1 on the schema probe) and `app/cli.py` needs (exit 3 on rejection, `--expect-reject` inverts):
 ```python
 def main():
     ...
