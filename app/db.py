@@ -25,16 +25,31 @@ def sessionmaker_for(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+def _require(dsn: str | None, var: str) -> str:
+    """Return ``dsn`` or raise a clear error naming the missing env var.
+
+    DSNs are optional in ``Settings`` so a container only needs its own role;
+    a process that actually needs a DSN fails loudly here if it is absent.
+    """
+    if not dsn:
+        raise RuntimeError(
+            f"{var} is not set; this process cannot build its database engine"
+        )
+    return dsn
+
+
 def owner_engine() -> AsyncEngine:
     """Owner role: DDL, seed and migrations only."""
-    return engine_for(get_settings().database_url)
+    return engine_for(_require(get_settings().database_url, "DATABASE_URL"))
 
 
 def ingest_engine() -> AsyncEngine:
     """Ingest role: EXECUTE on upsert_closed only (no table DML)."""
-    return engine_for(get_settings().ingest_database_url)
+    return engine_for(
+        _require(get_settings().ingest_database_url, "INGEST_DATABASE_URL")
+    )
 
 
 def app_engine() -> AsyncEngine:
-    """App role: SELECT-only read paths (inspect CLI)."""
-    return engine_for(get_settings().app_database_url)
+    """App role: SELECT-only read paths (inspect CLI, /health)."""
+    return engine_for(_require(get_settings().app_database_url, "APP_DATABASE_URL"))

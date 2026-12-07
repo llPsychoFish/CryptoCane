@@ -21,7 +21,10 @@ target_metadata = None
 
 # The owner DSN drives `alembic upgrade head`. Read from pydantic-settings
 # (never os.environ directly) so config lives in one place.
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+_owner_dsn = get_settings().database_url
+if not _owner_dsn:
+    raise RuntimeError("DATABASE_URL (owner) must be set to run migrations")
+config.set_main_option("sqlalchemy.url", _owner_dsn)
 
 
 def run_migrations_offline() -> None:

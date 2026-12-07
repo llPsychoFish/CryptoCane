@@ -15,5 +15,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 # Application code (importable as `app` because WORKDIR is /app).
 COPY app ./app
 
-# Placeholder entrypoint; plan 01-03 replaces this with real service commands.
-CMD ["python", "-c", "import app; print('cryptocane app placeholder')"]
+# Default service: the HTTP API. The ingest/jobs services override the command
+# with `python -m app.workers.{ingest,jobs}`; the Compose healthcheck runs
+# `python -m app.healthcheck`. All three use this one image.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
