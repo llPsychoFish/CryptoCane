@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-cryptocane}
+      # Consumed by docker-entrypoint-initdb.d/00-roles.sh
+      OWNER_PASSWORD: ${OWNER_PASSWORD}
+      INGEST_PASSWORD: ${INGEST_PASSWORD}
+      APP_PASSWORD: ${APP_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      # postgres:18 stores data in a major-version subdirectory; mount the
+      # parent /var/lib/postgresql (the 18+ recommended layout), not /data.
+      - pgdata:/var/lib/postgresql
+      - ./docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pgdata:
