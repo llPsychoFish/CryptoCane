@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 1
+current_phase: 01
 current_phase_name: Foundation, Schema & Closed-Candle Invariant
 status: executing
-stopped_at: Phase 1 plans patched after review; ready to execute
-last_updated: "2026-12-07T00:00:00.000Z"
-last_activity: 2026-12-05
-last_activity_desc: Roadmap created and reordered; 47 v1 requirements mapped across 8 phases (deploy now precedes paper trading; alerts and headline capture moved to Phases 3/4)
+stopped_at: Completed 01-01-PLAN.md (tracer + privilege matrix)
+last_updated: "2026-12-07T13:41:36.711Z"
+last_activity: 2026-12-07
+last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 1
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-05)
 
 **Core value:** The backtester must tell the truth — signals must survive realistic fees, slippage, walk-forward testing and a buy-and-hold comparison.
-**Current focus:** Phase 1 — Foundation, Schema & Closed-Candle Invariant
+**Current focus:** Phase 01 — Foundation, Schema & Closed-Candle Invariant
 
 ## Current Position
 
-Phase: 1 of 8 (Foundation, Schema & Closed-Candle Invariant)
-Plan: 0 of TBD in current phase
+Phase: 01 (Foundation, Schema & Closed-Candle Invariant) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-12-07 — Phase 1 plans patched after a plan-level review (8 hardening items); Phase 2 backfill privilege constraint recorded (staging + definer function, no COPY into candles)
+Last activity: 2026-12-07 — Phase 01 execution started
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
@@ -54,6 +54,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: — (no data yet)
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 20 | 2 tasks | 21 files |
 
 ## Accumulated Context
 
@@ -69,6 +74,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - Alerts and headline capture move early: Phase 3 owns both health-alert detection and Telegram delivery (DATA-09, ALERT-02, ALERT-03) plus background headline storage (OPS-03); Phase 4 adds signal alerts (ALERT-01) on the same notifier and cooldown.
 - `.planning/research/SUMMARY.md` reconciled to the final 8-phase order (deploy before paper trading; alerts/headlines in Phases 3–4) so research and planning agents cannot follow the old sequence.
 - Phase 1 plans hardened after a plan-level review (2026-12-07): test-DSN name check precedes Alembic; NULL-input gate in `upsert_closed`; ownership/superuser assertions in `verify_roles.sql`; SELECT-only default privileges for future tables; `/health` checks `candles` + `upsert_closed`; integer epoch-ms math; a timeframe mapping-agreement test; and no explicit `BEGIN`/`COMMIT` in the migration (Alembic owns the transaction). Cross-exchange mismatch table deferred to Phase 3.
+- [Phase 01] verify_roles.sql uses catalog ACL introspection (aclexplode/pg_default_acl) instead of has_*_privilege on other roles, so it runs as the non-superuser owner; equivalent has_* checks confirmed manually as superuser.
+- [Phase 01] postgres:18 volume must mount at /var/lib/postgresql (not /data); OPS-01 stays open until plan 01-03 adds api/ingest/jobs.
 
 ### Pending Todos
 
@@ -118,6 +125,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-05T21:12:32.878Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-foundation-schema-closed-candle-invariant/01-CONTEXT.md
+Last session: 2026-12-07T13:41:36.678Z
+Stopped at: Completed 01-01-PLAN.md (tracer + privilege matrix)
+Resume file: None
