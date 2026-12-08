@@ -155,6 +155,26 @@ async def test_timeframe_mappings_agree(owner_conn: asyncpg.Connection):
     assert excinfo.value.sqlstate == "23514"
 
 
+async def test_1d_close_time_absolute_under_dst_session_timezone(
+    owner_conn: asyncpg.Connection,
+):
+    # WR-03: '1d' must be a fixed 24 h, matching Python's timedelta(days=1), even
+    # when the session timezone observes DST. 2024-03-10 06:00 UTC is 01:00 EST,
+    # and America/New_York springs forward at 02:00 that day; a calendar-day
+    # interval would land at 05:00 UTC the next day (23 h later), whereas an
+    # absolute 24 h interval lands at 06:00 UTC — equal to the Python contract.
+    await owner_conn.execute("SET TIME ZONE 'America/New_York'")
+    try:
+        open_time = datetime(2024, 3, 10, 6, 0, tzinfo=UTC)
+        sql_close = await owner_conn.fetchval(
+            "SELECT $1::timestamptz + public.timeframe_interval('1d')", open_time
+        )
+    finally:
+        await owner_conn.execute("SET TIME ZONE 'UTC'")
+
+    assert sql_close == open_time + timeframe_to_timedelta("1d")
+
+
 async def test_default_privileges_future_table(
     owner_conn: asyncpg.Connection,
     ingest_conn: asyncpg.Connection,
