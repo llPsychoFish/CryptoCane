@@ -23,6 +23,23 @@ services:
       retries: 10
       start_period: 10s
 
+  # One-shot schema migration. This is the ONLY service given the owner DSN
+  # (api/ingest/jobs use least-privilege roles). It copies alembic/ into the
+  # image (Dockerfile) and blocks api/ingest/jobs via
+  # `service_completed_successfully`, so a fresh `docker compose up --wait`
+  # reaches healthy in one command without a host-side `alembic upgrade head`
+  # (WR-02).
+  migrate:
+    build: .
+    image: cryptocane-app:local
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://cryptocane_owner:${OWNER_PASSWORD}@postgres:5432/cryptocane
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   # HTTP API. Container-side DSNs use host `postgres:5432`; the host `.env`
   # keeps `localhost:55432` for host-run Alembic/CLI. No service is given the
   # owner DSN — api/jobs get the app role, ingest gets the ingest role.
@@ -37,6 +54,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck: &db_health
       test: ["CMD", "python", "-m", "app.healthcheck"]
       interval: 10s
@@ -55,6 +74,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck: *db_health
 
   # Scheduled-jobs process (Phase 1: idle heartbeat as the app role).
@@ -68,6 +89,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck: *db_health
 
 volumes:

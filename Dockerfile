@@ -12,6 +12,12 @@ ENV UV_COMPILE_BYTECODE=1 \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
+# Alembic migration tooling. Copied into the image so the one-shot `migrate`
+# Compose service can run `alembic upgrade head` against a fresh database; the
+# migration env imports `app`, copied below (WR-02).
+COPY alembic.ini ./
+COPY alembic ./alembic
+
 # Application code (importable as `app` because WORKDIR is /app).
 COPY app ./app
 
