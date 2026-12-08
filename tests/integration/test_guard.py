@@ -125,6 +125,26 @@ async def test_null_input_rejected(
     assert await owner_conn.fetchval("SELECT count(*) FROM public.candles") == 0
 
 
+async def test_unaligned_open_time_rejected(
+    ingest_conn: asyncpg.Connection, owner_conn: asyncpg.Connection
+):
+    # WR-04: an already-closed bar whose open_time is off the timeframe grid must
+    # be rejected even though open_time + tf is in the past. The PK is the exact
+    # open_time, so an unaligned feed would otherwise duplicate a logical bar.
+    past = datetime.now(UTC) - timedelta(days=1)
+    cases = {
+        "1h": past.replace(minute=30, second=0, microsecond=0),
+        "4h": past.replace(hour=3, minute=0, second=0, microsecond=0),
+    }
+    for timeframe, open_time in cases.items():
+        with pytest.raises(asyncpg.exceptions.CheckViolationError) as excinfo:
+            await ingest_conn.fetchval(
+                UPSERT, "binance", "BTC/USDT", timeframe, open_time, *_ohlc()
+            )
+        assert excinfo.value.sqlstate == "23514", timeframe
+    assert await owner_conn.fetchval("SELECT count(*) FROM public.candles") == 0
+
+
 async def test_timeframe_mappings_agree(owner_conn: asyncpg.Connection):
     # SQL function and Python agree on the three supported timeframes.
     for timeframe in ("1h", "4h", "1d"):
