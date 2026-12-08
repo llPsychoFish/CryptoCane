@@ -195,6 +195,29 @@ async def test_1d_close_time_absolute_under_dst_session_timezone(
     assert sql_close == open_time + timeframe_to_timedelta("1d")
 
 
+async def test_candle_check_rejects_bad_signs(owner_conn: asyncpg.Connection):
+    # WR-05: the tightened CHECK rejects negative volume and non-positive low
+    # (both passed the original constraint, which only required open > 0).
+    insert = (
+        "INSERT INTO public.candles "
+        "(exchange, instrument, timeframe, open_time, open, high, low, close, volume) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+    )
+    open_time = datetime(2020, 1, 1, tzinfo=UTC)
+    base = ("binance", "BTC/USDT", "1h", open_time)
+    open_, high, low, close_, vol = _ohlc()
+
+    with pytest.raises(asyncpg.exceptions.CheckViolationError) as neg_volume:
+        await owner_conn.execute(insert, *base, open_, high, low, close_, Decimal("-1"))
+    assert neg_volume.value.sqlstate == "23514"
+
+    with pytest.raises(asyncpg.exceptions.CheckViolationError) as zero_low:
+        await owner_conn.execute(insert, *base, open_, high, Decimal("0"), close_, vol)
+    assert zero_low.value.sqlstate == "23514"
+
+    assert await owner_conn.fetchval("SELECT count(*) FROM public.candles") == 0
+
+
 async def test_default_privileges_future_table(
     owner_conn: asyncpg.Connection,
     ingest_conn: asyncpg.Connection,
