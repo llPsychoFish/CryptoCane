@@ -21,7 +21,7 @@ The backtester must tell the truth. Signals are only worth anything if they surv
 
 <!-- Shipped and confirmed valuable. -->
 
-(None yet — ship to validate)
+- [x] Local foundation: three-role PostgreSQL with the final `exchanges` / `instruments` / `markets` / `candles` schema created only through Alembic, a single `upsert_closed` closed-bar write gate, and all four Compose services (`api`, `ingest`, `jobs`, `postgres`) booting healthy in one command — *Validated in Phase 1: Foundation, Schema & Closed-Candle Invariant* (DATA-02, OPS-01, OPS-04)
 
 ### Active
 
@@ -120,4 +120,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-05 after initialization*
+*Last updated: 2026-12-08 after Phase 1 completion*
