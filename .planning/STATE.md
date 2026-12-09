@@ -6,9 +6,9 @@ current_phase: 2
 current_phase_name: Historical Ingest, Screener & Cross-Exchange Validation
 status: planning
 stopped_at: Completed 01-03-PLAN.md (four services healthy, /health DB probe, secret hygiene)
-last_updated: "2026-12-08T10:04:16.592Z"
-last_activity: 2026-12-08
-last_activity_desc: Phase 01 complete, transitioned to Phase 2
+last_updated: "2026-12-09T11:45:23.000Z"
+last_activity: 2026-12-09
+last_activity_desc: "Completed quick task 261209-g8u: init-env bootstrap script + README quickstart"
 progress:
   total_phases: 1
   completed_phases: 1
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 Phase: 2 — Historical Ingest, Screener & Cross-Exchange Validation
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-08 — Phase 01 complete, transitioned to Phase 2
+Last activity: 2026-12-09 — Completed quick task 261209-g8u: init-env bootstrap script + README quickstart
 
 Progress: [██████████] 100%
 
@@ -102,6 +102,12 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
 - **Phase 7:** VPS + Netlify deployment and off-VPS backup restore must be proven (not assumed) before Phase 8 starts; verify VPS clock drift and backup storage/restore during implementation.
 - **Requirements count:** REQUIREMENTS.md listed "39" but contains 47 v1 IDs; roadmap maps all 47 and the header count is corrected.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261209-g8u | Add scripts/init-env.sh (random hex passwords) and README quickstart | 2026-12-09 | 6bd7a90 | [261209-g8u-add-scripts-init-env-sh-that-copies-env-](./quick/261209-g8u-add-scripts-init-env-sh-that-copies-env-/) |
 
 ### Verification Log
 
