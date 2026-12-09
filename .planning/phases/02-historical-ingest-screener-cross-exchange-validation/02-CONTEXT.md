@@ -149,6 +149,16 @@ from memory. Put the answers in `02-RESEARCH.md` with citations.
    per-exchange max `limit`, and the expected number of requests + rate-limit
    budget for a full 2-year, 1h backfill of 24 pairs.
 
+   **Also produce an explicit cost estimate** for the real Phase 2 scope —
+   **13 coins × 3 exchanges × 3 timeframes (1h/4h/1d)**, 730 days each:
+   - total `fetch_ohlcv` requests per exchange and per timeframe, and the sum
+     (the 1h leg dominates: 13 × 3 × 17,520 bars ÷ per-request limit);
+   - a wall-clock estimate under `enableRateLimit` with the documented
+     rate-limit (requests/sec or weight/min) per exchange;
+   - a clear statement of whether a "few minutes per pair" assumption is
+     realistic, or whether the full backfill is hours. If there is no number,
+     the plan is incomplete — do not accept a vague "fast enough".
+
 4. **OKX daily alignment (already D-07, verify empirically).** Confirm
    `fetch_ohlcv(..., '1d')` with `timezone='UTC'` yields `1Dutc` bars starting at
    midnight UTC, per current ccxt OKX adapter.
