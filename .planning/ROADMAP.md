@@ -82,7 +82,28 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Artifact**: Backfill CLI run summary, screener table, cross-exchange disagreement report, committed `reference_exchanges` config.
 **Research**: thorough — Binance public-endpoint reachability from the deployment location, per-exchange rate-limit weights, pagination edge behaviour and symbol renames (e.g. MATIC→POL) must be verified before the backfill is trusted.
-**Plans**: TBD
+**Plans:** 7 plans
+**Wave 1**
+
+- [ ] 02-01-PLAN.md — ccxt install checkpoint + end-to-end ingest tracer (one Binance 1h page → `upsert_closed` → `inspect`), adapters/planner/backfill, pagination + write-path tests
+- [ ] 02-02-PLAN.md — Strict TOML config loaders for reference map, universe and thresholds, with cross-file validation and a content hash
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 02-03-PLAN.md — Candidate seed migration `0008`, full 13 × 3 × 3 backfill with resume/runaway guards, quote-volume fetch, OKX `1Dutc` fixture proof, idempotency + no-forming-bar tests
+- [ ] 02-04-PLAN.md — Pure screener metrics/rules and cross-exchange alignment/bps comparator with the third-exchange tiebreak
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 02-05-PLAN.md — Order-book spread snapshots, threshold/tolerance calibration engine and dated proposal report
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 02-06-PLAN.md — Deterministic reference selection, committed reference/universe/thresholds config, `screen` CLI + stamped report, fail-closed startup validation
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 02-07-PLAN.md — `compare` CLI + stamped disagreement report, D-10 perturbation/calm-window/gap acceptance tests
 
 ### Phase 3: Live Streaming, Gap Repair & Health Alerts
 
