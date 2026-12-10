@@ -18,6 +18,7 @@ from app.configs.reference import (
     load_reference_map,
     volume_rule_winner,
 )
+from app.configs.thresholds import load_thresholds
 from app.configs.universe import load_universe
 
 LAUNCH = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"]
@@ -262,3 +263,125 @@ def test_volume_rule_winner_tie_breaks_on_spread_then_order():
         "AAA@bybit": _candidate("bybit", "100", spread="1.0"),
     }
     assert volume_rule_winner(entries) == {"AAA": "bybit"}
+
+
+# --- screening thresholds (D-09, D-11) ------------------------------------
+
+
+def _tolerance(close="5", open_="5", high="10", low="10") -> str:
+    return (
+        f'close = "{close}"\n'
+        f'open = "{open_}"\n'
+        f'high = "{high}"\n'
+        f'low = "{low}"\n'
+    )
+
+
+def _thresholds_text(
+    tolerances: dict[str, str] | None = None,
+    overrides: dict[str, str] | None = None,
+    drop: tuple[str, ...] = (),
+) -> str:
+    if tolerances is None:
+        tolerances = {tf: _tolerance() for tf in ("1h", "4h", "1d")}
+    fields: dict[str, str] = {
+        "calibrated_at": '"2026-01-01"',
+        "git_sha": '"abcdef1"',
+        "completeness_min_pct": '"99"',
+        "history_min_days": "365",
+        "volume_floor_usdt": '"1000000"',
+        "spread_cap_bps": '"10"',
+    }
+    if overrides:
+        fields.update(overrides)
+    for key in drop:
+        fields.pop(key, None)
+
+    lines: list[str] = [f"{key} = {value}" for key, value in fields.items()]
+    lines.append("")
+    for tf, body in tolerances.items():
+        lines += [f'[tolerances."{tf}"]', body.rstrip(), ""]
+    return "\n".join(lines)
+
+
+def _thr(tmp_path: Path, text: str) -> Path:
+    return _write(tmp_path, "screening_thresholds.toml", text)
+
+
+def test_valid_thresholds_load_with_hash(tmp_path):
+    thresholds, digest = load_thresholds(_thr(tmp_path, _thresholds_text()))
+    assert len(digest) == 12
+    assert set(thresholds.tolerances) == {"1h", "4h", "1d"}
+    assert thresholds.history_min_days == 365
+
+
+def test_thresholds_completeness_below_99_fails(tmp_path):
+    text = _thresholds_text(overrides={"completeness_min_pct": '"98"'})
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_history_below_365_fails(tmp_path):
+    text = _thresholds_text(overrides={"history_min_days": "364"})
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_missing_timeframe_tolerance_fails(tmp_path):
+    tolerances = {"1h": _tolerance(), "1d": _tolerance()}
+    text = _thresholds_text(tolerances=tolerances)
+    with pytest.raises(ConfigError) as excinfo:
+        load_thresholds(_thr(tmp_path, text))
+    assert "4h" in str(excinfo.value)
+
+
+def test_close_tolerance_below_floor_fails(tmp_path):
+    tolerances = {"1h": _tolerance(), "4h": _tolerance(), "1d": _tolerance(close="4")}
+    with pytest.raises(ConfigError) as excinfo:
+        load_thresholds(_thr(tmp_path, _thresholds_text(tolerances=tolerances)))
+    assert "1d" in str(excinfo.value)
+
+
+def test_zero_close_tolerance_fails(tmp_path):
+    tolerances = {"1h": _tolerance(close="0"), "4h": _tolerance(), "1d": _tolerance()}
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, _thresholds_text(tolerances=tolerances)))
+
+
+def test_high_below_close_fails(tmp_path):
+    tolerances = {
+        "1h": _tolerance(close="8", high="5"),
+        "4h": _tolerance(),
+        "1d": _tolerance(),
+    }
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, _thresholds_text(tolerances=tolerances)))
+
+
+def test_missing_calibrated_at_fails(tmp_path):
+    text = _thresholds_text(drop=("calibrated_at",))
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_short_git_sha_fails(tmp_path):
+    text = _thresholds_text(overrides={"git_sha": '"abc"'})
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_non_positive_volume_floor_fails(tmp_path):
+    text = _thresholds_text(overrides={"volume_floor_usdt": '"0"'})
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_negative_spread_cap_fails(tmp_path):
+    text = _thresholds_text(overrides={"spread_cap_bps": '"-1"'})
+    with pytest.raises(ConfigError):
+        load_thresholds(_thr(tmp_path, text))
+
+
+def test_missing_thresholds_file_raises(tmp_path):
+    with pytest.raises(ConfigError):
+        load_thresholds(tmp_path / "nope.toml")
