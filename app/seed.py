@@ -8,7 +8,24 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"]
+# 8 launch coins + 5 Phase 2 candidates (D-04). The launch/candidate split is a
+# screener concern (config/coin_universe.toml, plan 02-06), not a separate Python
+# constant — one COINS list keeps a single canonical vocabulary.
+COINS = [
+    "BTC",
+    "ETH",
+    "SOL",
+    "XRP",
+    "BNB",
+    "DOGE",
+    "ADA",
+    "TRX",
+    "LINK",
+    "LTC",
+    "AVAX",
+    "SUI",
+    "TON",
+]
 
 # (exchange code, display name) — matches RESEARCH §Pattern 3 and the three
 # exchanges exercised by scripts/connectivity_test.py.
