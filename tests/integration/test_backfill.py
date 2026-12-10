@@ -555,3 +555,26 @@ async def test_backfill_replays_from_since_when_stored_history_is_stale(
     # Stored history begins 2 years after the requested window, so the pair must
     # be re-requested from ``since`` — otherwise the gap is silently skipped.
     assert adapter.requests[0] == int(long_since.timestamp() * 1000)
+
+
+async def test_backfill_full_replays_the_window(ingest_engine, app_conn: asyncpg.Connection):
+    """``resume=False`` (CLI ``--full``) re-requests from ``since`` to repair gaps.
+
+    The append-only write path means the replay cannot duplicate or rewrite the
+    already-stored bars: it only fills what is missing.
+    """
+    since, until = _day_start(4), datetime.now(UTC)
+
+    await backfill_pair(
+        ingest_engine, RecordingGridAdapter(), "BTC/USDT", "1h", since, until
+    )
+    count_before = await app_conn.fetchval("SELECT count(*) FROM public.candles")
+
+    adapter = RecordingGridAdapter()
+    results = await backfill(
+        ingest_engine, {"binance": adapter}, ["BTC"], ["1h"], since, until, resume=False
+    )
+
+    assert adapter.requests[0] == int(since.timestamp() * 1000)
+    assert sum(result.rows_written for result in results) == 0
+    assert await app_conn.fetchval("SELECT count(*) FROM public.candles") == count_before

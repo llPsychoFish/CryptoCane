@@ -303,6 +303,8 @@ async def backfill(
     timeframes: list[str],
     since: datetime,
     until: datetime,
+    *,
+    resume: bool = True,
 ) -> list[PairResult]:
     """Backfill every ``(coin, venue, timeframe)`` pair sequentially.
 
@@ -310,6 +312,10 @@ async def backfill(
     a time, so the venue's rate limit is honoured by construction. A venue the
     coin is not listed on is recorded as ``not listed`` and skipped — never a
     missing-data error and never an aborted sweep.
+
+    ``resume=False`` replays every pair from ``since`` (the ``--full`` repair
+    path): it re-fetches stored history through the append-only write path, so a
+    hole left in the middle of a pair's history is filled without rewriting it.
     """
     results: list[PairResult] = []
     for coin in coins:
@@ -339,7 +345,13 @@ async def backfill(
                 try:
                     results.append(
                         await backfill_pair(
-                            engine, adapter, instrument, timeframe, since, until
+                            engine,
+                            adapter,
+                            instrument,
+                            timeframe,
+                            since,
+                            until,
+                            resume=resume,
                         )
                     )
                 except BackfillAborted:

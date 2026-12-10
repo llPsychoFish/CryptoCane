@@ -311,7 +311,15 @@ async def _backfill(args: argparse.Namespace) -> int:
     engine = ingest_engine()
     try:
         adapters = {venue: get_adapter(venue) for venue in venues}
-        results = await backfill(engine, adapters, coins, timeframes, since, until)
+        results = await backfill(
+            engine,
+            adapters,
+            coins,
+            timeframes,
+            since,
+            until,
+            resume=not args.full,
+        )
     except BackfillAborted as exc:
         reason = "wall clock" if "wall clock" in str(exc) else "page cap"
         print(f"backfill: aborted ({reason}): {exc}")
@@ -398,6 +406,12 @@ def main(argv: list[str] | None = None) -> int:
         "--checksum-only",
         action="store_true",
         help="print per-pair digests from stored rows and exit (no network)",
+    )
+    backfill_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="ignore stored progress and replay the whole window (repairs a "
+        "gap left in the middle of a pair's history)",
     )
 
     args = parser.parse_args(argv)
