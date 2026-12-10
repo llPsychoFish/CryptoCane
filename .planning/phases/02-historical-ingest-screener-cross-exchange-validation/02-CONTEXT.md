@@ -16,7 +16,7 @@ Everything writes candles through the Phase 1 `upsert_closed` guard — no direc
 ## Implementation Decisions
 
 ### Backfill command, depth & bulk path
-- **D-01:** Every backfilled bar is written **per-row through the existing `upsert_closed`** (SECURITY DEFINER, closed-time + alignment + DO NOTHING checks), batched in transactions. No new bulk/staging write path is added; if the one-time runtime is unacceptable, measure first and only then consider a set-based SECURITY DEFINER function.
+- **D-01:** Every backfilled bar is written **per-row through the existing `upsert_closed`** (SECURITY DEFINER, closed-time + alignment + DO NOTHING checks), batched in transactions. If a batched page transaction is rejected, fall back to one transaction per row so the good bars still land, count and log the rejected rows (SQLSTATE + bar time), and keep going. **No new bulk/staging write path is added** — no staging table, no set-based batch function — and the run adds no `INSERT` or `COPY` privilege on `candles`; if the one-time runtime is unacceptable, measure first and only then consider a set-based SECURITY DEFINER function.
 - **D-02:** Default history is a **fixed 2 years (730 days)**, overridable per run with a CLI flag. Windows must be comparable across pairs.
 - **D-03:** **One command** backfills all 24 launch pairs sequentially, honoring ccxt `enableRateLimit`. Re-running is the resume mechanism — the `(exchange, instrument, timeframe, open_time)` PK plus `DO NOTHING` makes it idempotent. It prints per-pair row counts, date ranges and checksums. Subset flags: `--coins`, `--exchanges`, `--timeframes`, `--since`, `--until`.
 
