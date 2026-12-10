@@ -40,6 +40,19 @@ _RATE_LIMIT_ERRORS = (
     ccxt.ExchangeNotAvailable,
 )
 
+# Transient transport failures worth retrying: a dropped connection, DNS blip
+# or read timeout can succeed on the next attempt. Everything else (bad symbol,
+# bad parameters, auth, a banned IP) must fail immediately — retrying it cannot
+# succeed and only deepens a block.
+_RETRYABLE_ERRORS = tuple(
+    exc
+    for exc in (
+        getattr(ccxt, "NetworkError", None),
+        getattr(ccxt, "RequestTimeout", None),
+    )
+    if exc is not None
+)
+
 
 def normalize_rows(rows: list[list]) -> list[list]:
     """Return ``rows`` sorted ascending by timestamp (oldest first).
@@ -58,22 +71,34 @@ def normalize_rows(rows: list[list]) -> list[list]:
     return sorted(rows, key=lambda row: row[0])
 
 
-def call_with_retry(fn, *, retries: int = 4, base_delay: float = 1.0):
-    """Call ``fn()`` with exponential backoff + jitter on rate-limit errors.
+def call_with_retry(fn, *, retries: int = 4, base_delay: float = 1.0, sleep=None):
+    """Call ``fn()`` with bounded exponential backoff + jitter.
 
-    Retries only the three ccxt exceptions that mean "the shared budget is
-    tight" (RESEARCH Pitfall 12). Any other ``ccxt.BaseError`` propagates
-    immediately — a bad symbol or malformed request must never be retried into
-    a longer block.
+    Retries transient transport errors (``NetworkError``/``RequestTimeout``)
+    and the three ccxt rate-limit exceptions (RESEARCH Pitfall 12). A rate-limit
+    response backs off four times longer than a transport error, so the run can
+    slow down but never speed up. Any other ``ccxt.BaseError`` (bad symbol,
+    malformed request, auth) propagates immediately — retrying it cannot
+    succeed and risks a longer block.
+
+    ``retries=4`` means at most five attempts per request. ``sleep`` is
+    injectable so tests do not wait for real backoff.
     """
+    if sleep is None:
+        sleep = time.sleep
     for attempt in range(retries + 1):
         try:
             return fn()
         except _RATE_LIMIT_ERRORS:
             if attempt >= retries:
                 raise
+            delay = (base_delay * 4) * (2**attempt) + random.uniform(0, base_delay)
+            sleep(delay)
+        except _RETRYABLE_ERRORS:
+            if attempt >= retries:
+                raise
             delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
-            time.sleep(delay)
+            sleep(delay)
     raise AssertionError("unreachable")  # pragma: no cover
 
 

@@ -217,6 +217,15 @@ def _print_backfill_results(results: list) -> None:
         )
 
 
+def backfill_exit_code(results: list) -> int:
+    """Non-zero when any pair failed after its retries (a partial sweep)."""
+    return (
+        EXIT_OTHER_ERROR
+        if any((result.note or "").startswith("failed:") for result in results)
+        else EXIT_OK
+    )
+
+
 def _print_checksums(rows: list) -> None:
     print(
         f"{'exchange':<10} {'instrument':<12} {'tf':<4} {'bars':>8}  "
@@ -314,7 +323,15 @@ async def _backfill(args: argparse.Namespace) -> int:
         await engine.dispose()
 
     _print_backfill_results(results)
-    return EXIT_OK
+    failed = [result for result in results if (result.note or "").startswith("failed:")]
+    if failed:
+        print(f"backfill: {len(failed)} pair(s) FAILED after retries:")
+        for result in failed:
+            print(
+                f"  - {result.exchange} {result.instrument} {result.timeframe}: "
+                f"{result.note}"
+            )
+    return backfill_exit_code(results)
 
 
 async def _seed() -> int:

@@ -177,6 +177,7 @@ async def backfill_pair(
     *,
     page_cap: int = MAX_PAGES_PER_PAIR,
     wall_clock_seconds: int = MAX_WALL_CLOCK_SECONDS,
+    resume: bool = True,
 ) -> PairResult:
     """Backfill one ``(venue, instrument, timeframe)`` pair page by page.
 
@@ -184,12 +185,32 @@ async def backfill_pair(
     next fetch, so a pair's full history is never held in memory. Raises
     ``BackfillAborted`` when ``page_cap`` pages or ``wall_clock_seconds`` are
     exceeded, so a buggy loop cannot hammer an exchange.
+
+    Resume: a pair whose stored history begins at the requested window start
+    continues from its last stored bar (``last_bar + timeframe``), so a run that
+    failed halfway re-fetches only the tail and keeps everything it already
+    stored. A pair whose earliest stored bar is later than the window (a young
+    listing, or stale tracer rows) is re-requested from ``since`` so the missing
+    earlier history is actually fetched. Pass ``resume=False`` to always replay
+    the whole window (used to prove the append-only write path).
     """
     tf_ms = timeframe_to_timedelta(timeframe) // timedelta(milliseconds=1)
     native = adapter.native_symbol(instrument)
-    cursor_ms = _epoch_ms(since)
+    since_ms = _epoch_ms(since)
     until_ms = _epoch_ms(until)
+    cursor_ms = since_ms
     started = time.monotonic()
+
+    stored_first, stored_last = await _stored_bounds(
+        engine, adapter.venue, instrument, timeframe
+    )
+    if (
+        resume
+        and stored_first is not None
+        and stored_last is not None
+        and _epoch_ms(stored_first) <= since_ms + tf_ms
+    ):
+        cursor_ms = max(since_ms, min(_epoch_ms(stored_last) + tf_ms, until_ms))
 
     rows_seen = 0
     rows_written = 0
@@ -315,11 +336,44 @@ async def backfill(
                     )
                 continue
             for timeframe in timeframes:
-                results.append(
-                    await backfill_pair(
-                        engine, adapter, instrument, timeframe, since, until
+                try:
+                    results.append(
+                        await backfill_pair(
+                            engine, adapter, instrument, timeframe, since, until
+                        )
                     )
-                )
+                except BackfillAborted:
+                    # A runaway guard means the loop is misbehaving: stop the
+                    # whole sweep loudly rather than hiding it per pair.
+                    raise
+                except Exception as exc:  # noqa: BLE001 - isolate one pair
+                    # One unreachable venue or exhausted retry budget must not
+                    # throw away the pairs that already succeeded. Record what
+                    # is stored, report the failure, and keep sweeping.
+                    try:
+                        stored_first, stored_last = await _stored_bounds(
+                            engine, adapter.venue, instrument, timeframe
+                        )
+                    except Exception:  # noqa: BLE001 - reporting must not abort
+                        stored_first, stored_last = None, None
+                    print(
+                        f"{adapter.venue} {instrument} {timeframe}: FAILED after "
+                        f"retries: {exc!r}",
+                        flush=True,
+                    )
+                    results.append(
+                        PairResult(
+                            exchange=adapter.venue,
+                            instrument=instrument,
+                            timeframe=timeframe,
+                            rows_seen=0,
+                            rows_written=0,
+                            rows_rejected=0,
+                            first_bar=stored_first,
+                            last_bar=stored_last,
+                            note=f"failed: {exc!r}",
+                        )
+                    )
     return results
 
 

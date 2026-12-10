@@ -11,9 +11,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import ccxt
+import pytest
 
 from app.ingest.adapters import (
     QUOTE_VOLUME_INDEX,
+    call_with_retry,
     make_client,
     normalize_rows,
     sum_quote_volume,
@@ -129,3 +131,60 @@ def test_make_client_okx_sets_utc_timezone(monkeypatch):
     monkeypatch.setattr(ccxt.okx, "load_markets", lambda self, *a, **k: None)
     client = make_client("okx")
     assert client.options["fetchOHLCV"]["timezone"] == "UTC"
+
+
+def test_transient_network_error_is_retried_then_succeeds():
+    calls: list[int] = []
+    delays: list[float] = []
+
+    def fn():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ccxt.NetworkError("connection reset")
+        return "ok"
+
+    assert call_with_retry(fn, sleep=delays.append) == "ok"
+    assert len(calls) == 3
+    assert len(delays) == 2
+
+
+def test_transient_error_raises_after_five_attempts():
+    calls: list[int] = []
+
+    def fn():
+        calls.append(1)
+        raise ccxt.RequestTimeout("read timed out")
+
+    with pytest.raises(ccxt.RequestTimeout):
+        call_with_retry(fn, sleep=lambda _delay: None)
+    assert len(calls) == 5
+
+
+def test_non_retryable_error_is_not_retried():
+    calls: list[int] = []
+
+    def fn():
+        calls.append(1)
+        raise ccxt.BadSymbol("NOPE/USDT")
+
+    with pytest.raises(ccxt.BadSymbol):
+        call_with_retry(fn, sleep=lambda _delay: None)
+    assert len(calls) == 1
+
+
+def test_rate_limit_backs_off_longer_than_network_error():
+    network_delays: list[float] = []
+    rate_delays: list[float] = []
+
+    def network_fail():
+        raise ccxt.NetworkError("reset")
+
+    def rate_fail():
+        raise ccxt.RateLimitExceeded("slow down")
+
+    with pytest.raises(ccxt.NetworkError):
+        call_with_retry(network_fail, retries=1, base_delay=1.0, sleep=network_delays.append)
+    with pytest.raises(ccxt.RateLimitExceeded):
+        call_with_retry(rate_fail, retries=1, base_delay=1.0, sleep=rate_delays.append)
+
+    assert network_delays[0] < rate_delays[0]
