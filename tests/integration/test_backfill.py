@@ -18,7 +18,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.ingest.backfill import BackfillAborted, backfill, backfill_pair
+from app.ingest.backfill import BackfillAborted, backfill, backfill_pair, checksums
 
 pytestmark = pytest.mark.db
 
@@ -336,6 +336,45 @@ async def test_full_sweep_two_coins_three_timeframes(
     not_listed = [result for result in results if result.note == "not listed"]
     assert {(r.exchange, r.instrument) for r in not_listed} == {("bybit", "ETH/USDT")}
     assert {r.timeframe for r in not_listed} == {"1h", "4h", "1d"}
+
+
+async def test_idempotent_full_rerun(
+    ingest_engine, app_engine_fixture, app_conn: asyncpg.Connection
+):
+    """DATA-03 / success criterion #1: an identical full sweep changes nothing."""
+    adapters = {
+        "binance": GridStubAdapter("binance"),
+        "bybit": GridStubAdapter("bybit"),
+        "okx": GridStubAdapter("okx"),
+    }
+    since, until = _day_start(4), datetime.now(UTC)
+    timeframes = ["1h", "4h", "1d"]
+
+    first = await backfill(ingest_engine, adapters, ["BTC"], timeframes, since, until)
+    first_checksums = await checksums(app_engine_fixture)
+
+    second = await backfill(ingest_engine, adapters, ["BTC"], timeframes, since, until)
+    second_checksums = await checksums(app_engine_fixture)
+
+    # One stored pair per (venue, timeframe), each with a real digest.
+    assert len(first_checksums) == 9
+    assert all(pair.digest for pair in first_checksums)
+
+    # (a) the per-pair digest table is byte-identical after the re-run.
+    assert first_checksums == second_checksums
+
+    # (c) the first sweep wrote every bar; the identical second sweep wrote none.
+    assert sum(result.rows_written for result in first) == 27
+    assert sum(result.rows_written for result in second) == 0
+
+    # (b) no duplicate (exchange, instrument, timeframe, open_time) rows.
+    duplicates = await app_conn.fetchval(
+        "SELECT count(*) FROM ("
+        "  SELECT exchange, instrument, timeframe, open_time"
+        "  FROM public.candles GROUP BY 1, 2, 3, 4 HAVING count(*) > 1"
+        ") duplicates"
+    )
+    assert duplicates == 0
 
 
 async def test_no_forming_bar_stored(

@@ -89,6 +89,41 @@ def test_forming_bar_is_excluded_from_quote_volume():
     assert Decimal(str(rows[0][idx])) != Decimal(str(rows[1][idx]))
 
 
+def test_okx_daily_is_utc_midnight():
+    rows = _okx_rows("okx_1d_1Dutc_*")
+    assert rows, "daily fixture is empty"
+    for row in rows:
+        # 16:00-UTC UTC+8 bars would be 57_600 s past midnight and fail here.
+        assert int(row[0]) % 86_400_000 == 0
+
+
+def test_okx_daily_rebuilds_from_hours():
+    daily = _okx_rows("okx_1d_1Dutc_*")
+    hourly = _okx_rows("okx_1h_*")
+    day_ms = 86_400_000
+
+    daily_by_open = {int(row[0]): row for row in daily}
+    hours_by_day: dict[int, list[list]] = {}
+    for row in hourly:
+        hours_by_day.setdefault(int(row[0]) // day_ms, []).append(row)
+
+    # Pick the most recent full UTC day present in both fixtures.
+    target = None
+    for day in sorted(hours_by_day, reverse=True):
+        if len(hours_by_day[day]) == 24 and day * day_ms in daily_by_open:
+            target = day
+            break
+    assert target is not None, "no full 24h day shared by the fixtures"
+
+    hours = sorted(hours_by_day[target], key=lambda row: int(row[0]))
+    assert len(hours) == 24
+    bar = daily_by_open[target * day_ms]
+    assert Decimal(str(bar[1])) == Decimal(str(hours[0][1]))   # open  = first hour open
+    assert Decimal(str(bar[4])) == Decimal(str(hours[-1][4]))  # close = last hour close
+    assert Decimal(str(bar[2])) == max(Decimal(str(h[2])) for h in hours)  # high
+    assert Decimal(str(bar[3])) == min(Decimal(str(h[3])) for h in hours)  # low
+
+
 def test_make_client_okx_sets_utc_timezone(monkeypatch):
     # No network: make_markets is only there to prime symbol metadata.
     monkeypatch.setattr(ccxt.okx, "load_markets", lambda self, *a, **k: None)
