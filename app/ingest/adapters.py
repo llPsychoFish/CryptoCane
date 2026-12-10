@@ -12,7 +12,10 @@ endpoint until it rate-limits (Pitfall 4).
 """
 from __future__ import annotations
 
+import random
+import time
 from dataclasses import dataclass
+from decimal import Decimal
 
 import ccxt
 
@@ -28,6 +31,116 @@ PAGE_SIZE: dict[str, int] = {"binance": 500, "bybit": 1000, "okx": 300}
 # Bybit: [start, o, h, l, c, vol, turnover] -> 6. OKX: [ts, o, h, l, c, vol,
 # volCcy, volCcyQuote, confirm] -> 7.
 QUOTE_VOLUME_INDEX: dict[str, int] = {"binance": 7, "bybit": 6, "okx": 7}
+
+# ccxt raises these three when a shared per-IP budget is exhausted. Any other
+# ``ccxt.BaseError`` is a real problem and must surface without a retry.
+_RATE_LIMIT_ERRORS = (
+    ccxt.RateLimitExceeded,
+    ccxt.DDoSProtection,
+    ccxt.ExchangeNotAvailable,
+)
+
+
+def normalize_rows(rows: list[list]) -> list[list]:
+    """Return ``rows`` sorted ascending by timestamp (oldest first).
+
+    Row direction differs per venue and is a classic source of silent data loss:
+
+    * **Binance** returns oldest-first, so the still-forming bar is the *last*
+      element.
+    * **Bybit** returns newest-first, so the forming bar is the *first* element.
+    * **OKX** returns newest-first, same as Bybit.
+
+    Every adapter normalises to ascending before the caller sees a row, so
+    ``rows[-1]`` is always the newest bar and the pagination cursor never moves
+    backwards.
+    """
+    return sorted(rows, key=lambda row: row[0])
+
+
+def call_with_retry(fn, *, retries: int = 4, base_delay: float = 1.0):
+    """Call ``fn()`` with exponential backoff + jitter on rate-limit errors.
+
+    Retries only the three ccxt exceptions that mean "the shared budget is
+    tight" (RESEARCH Pitfall 12). Any other ``ccxt.BaseError`` propagates
+    immediately — a bad symbol or malformed request must never be retried into
+    a longer block.
+    """
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except _RATE_LIMIT_ERRORS:
+            if attempt >= retries:
+                raise
+            delay = base_delay * (2**attempt) + random.uniform(0, base_delay)
+            time.sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def is_listed(adapter: VenueAdapter, instrument: str) -> bool:
+    """Whether ``instrument`` is listed on the adapter's venue.
+
+    A venue the coin is not listed on must be reported as "not listed" — never
+    as missing data and never as an error that aborts the whole sweep. Test
+    doubles without market metadata are treated as listed.
+    """
+    checker = getattr(adapter, "is_listed", None)
+    if callable(checker):
+        return bool(checker(instrument))
+    client = getattr(adapter, "client", None)
+    if client is not None:
+        markets = getattr(client, "markets", None) or {}
+        if markets:
+            native = adapter.native_symbol(instrument)
+            return instrument in markets or native in markets
+    return True
+
+
+def sum_quote_volume(venue: str, rows: list[list], days: int = 30) -> Decimal:
+    """Sum the venue's own quote-volume column over the last ``days`` closed bars.
+
+    ``close × volume`` is **never** used: the raw payload carries the exchange's
+    published quote volume at ``QUOTE_VOLUME_INDEX[venue]`` (7 for Binance/OKX,
+    6 for Bybit). The still-forming bar is dropped before summing.
+    """
+    index = QUOTE_VOLUME_INDEX[venue]
+    if venue == "binance":
+        completed = rows[:-1]  # oldest-first: forming bar is last
+        recent = completed[-days:]
+    elif venue in ("bybit", "okx"):
+        completed = rows[1:]  # newest-first: forming bar is first
+        recent = completed[:days]
+    else:  # pragma: no cover - guarded by PAGE_SIZE elsewhere
+        raise ValueError(f"unknown venue {venue!r}")
+    return sum((Decimal(str(row[index])) for row in recent), Decimal("0"))
+
+
+def fetch_quote_volume(adapter: VenueAdapter, instrument: str, days: int = 30) -> Decimal:
+    """Fetch the venue's raw daily klines and sum quote volume over ``days`` bars.
+
+    Uses the raw endpoint because ``fetch_ohlcv``'s unified row discards the
+    quote-volume column entirely (RESEARCH §Screener Design).
+    """
+    native = adapter.native_symbol(instrument)
+    limit = days + 2
+    if adapter.venue == "binance":
+        rows = adapter.client.publicGetKlines(
+            {"symbol": native, "interval": "1d", "limit": limit}
+        )
+    elif adapter.venue == "bybit":
+        raw = adapter.client.publicGetV5MarketKline(
+            {"category": "spot", "symbol": native, "interval": "D", "limit": limit}
+        )
+        rows = raw["result"]["list"]
+    elif adapter.venue == "okx":
+        raw = adapter.client.publicGetMarketCandles(
+            {"instId": native, "bar": "1Dutc", "limit": limit}
+        )
+        rows = raw["data"]
+    else:  # pragma: no cover
+        raise ValueError(f"unknown venue {adapter.venue!r}")
+    return sum_quote_volume(adapter.venue, rows, days)
+
 
 
 def make_client(venue: str) -> ccxt.Exchange:
@@ -69,7 +182,15 @@ class VenueAdapter:
         rows = self.client.fetch_ohlcv(native_symbol, timeframe, since_ms, limit)
         # Bybit/OKX return newest-first; sort so ``rows[-1]`` is really the
         # newest bar and the cursor never moves backwards.
-        return sorted(rows, key=lambda row: row[0])
+        return normalize_rows(rows)
+
+    def is_listed(self, instrument: str) -> bool:
+        """Whether ``instrument`` appears in the venue's loaded market list."""
+        markets = self.client.markets or {}
+        if not markets:
+            # Markets were not loaded; do not claim a coin is missing.
+            return True
+        return instrument in markets or self.native_symbol(instrument) in markets
 
 
 def get_adapter(venue: str, client: ccxt.Exchange | None = None) -> VenueAdapter:

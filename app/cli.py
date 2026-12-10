@@ -19,7 +19,7 @@ Usage:
     python -m app.cli write-sample
     python -m app.cli try-write-unclosed [--expect-reject]
     python -m app.cli backfill [--coins ...] [--exchanges ...] [--timeframes ...]
-                               [--since ISO-8601] [--until ISO-8601]
+                               [--since ISO-8601] [--until ISO-8601] [--checksum-only]
     python -m app.cli seed
 """
 from __future__ import annotations
@@ -203,17 +203,41 @@ def _split_csv(value: str) -> list[str]:
 
 def _print_backfill_results(results: list) -> None:
     print(
-        f"{'exchange':<10} {'instrument':<10} {'tf':<4} {'written':>8} {'rejected':>8}  "
-        f"{'first_bar':<25} last_bar"
+        f"{'exchange':<10} {'instrument':<12} {'tf':<4} {'written':>8} {'rejected':>8}  "
+        f"{'first_bar':<25} {'last_bar':<25} note"
     )
-    print("-" * 100)
+    print("-" * 120)
     for result in results:
         first = result.first_bar.isoformat() if result.first_bar else "-"
         last = result.last_bar.isoformat() if result.last_bar else "-"
         print(
-            f"{result.exchange:<10} {result.instrument:<10} {result.timeframe:<4} "
-            f"{result.rows_written:>8} {result.rows_rejected:>8}  {first:<25} {last}"
+            f"{result.exchange:<10} {result.instrument:<12} {result.timeframe:<4} "
+            f"{result.rows_written:>8} {result.rows_rejected:>8}  {first:<25} {last:<25} "
+            f"{result.note or ''}"
         )
+
+
+def _print_checksums(rows: list) -> None:
+    print(
+        f"{'exchange':<10} {'instrument':<12} {'tf':<4} {'bars':>8}  "
+        f"{'first_bar':<25} {'last_bar':<25} digest"
+    )
+    print("-" * 120)
+    for row in rows:
+        first = row.first_bar.isoformat() if row.first_bar else "-"
+        last = row.last_bar.isoformat() if row.last_bar else "-"
+        print(
+            f"{row.exchange:<10} {row.instrument:<12} {row.timeframe:<4} "
+            f"{row.bars:>8}  {first:<25} {last:<25} {row.digest or '-'}"
+        )
+    if not rows:
+        print("(no candles stored)")
+
+
+BACKFILL_COST_EXPECTATION = (
+    "~1,924 fetch_ohlcv requests, ~883,000 rows, "
+    "~20-30 min wall clock (up to ~45 with retries)"
+)
 
 
 async def _backfill(args: argparse.Namespace) -> int:
@@ -221,7 +245,22 @@ async def _backfill(args: argparse.Namespace) -> int:
     # Imported lazily so `inspect`/`seed` never import ccxt.
     from app.domain import timeframe_to_timedelta
     from app.ingest.adapters import get_adapter
-    from app.ingest.backfill import DEFAULT_HISTORY_DAYS, BackfillAborted, backfill
+    from app.ingest.backfill import (
+        DEFAULT_HISTORY_DAYS,
+        BackfillAborted,
+        backfill,
+        checksums,
+    )
+
+    # --checksum-only is a pure read: never construct a ccxt client.
+    if args.checksum_only:
+        engine = app_engine()
+        try:
+            rows = await checksums(engine)
+        finally:
+            await engine.dispose()
+        _print_checksums(rows)
+        return EXIT_OK
 
     now = datetime.now(UTC)
     try:
@@ -252,12 +291,21 @@ async def _backfill(args: argparse.Namespace) -> int:
         _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]
     )
 
+    print(
+        f"backfill: window {since.isoformat()} .. {until.isoformat()} | "
+        f"venues {','.join(venues)} | coins {len(coins)} | timeframes "
+        f"{','.join(timeframes)}",
+        flush=True,
+    )
+    print(f"backfill: expected cost {BACKFILL_COST_EXPECTATION}", flush=True)
+
     engine = ingest_engine()
     try:
         adapters = {venue: get_adapter(venue) for venue in venues}
         results = await backfill(engine, adapters, coins, timeframes, since, until)
     except BackfillAborted as exc:
-        print(f"backfill: aborted: {exc}")
+        reason = "wall clock" if "wall clock" in str(exc) else "page cap"
+        print(f"backfill: aborted ({reason}): {exc}")
         return EXIT_OTHER_ERROR
     except Exception as exc:  # noqa: BLE001 - HTTP/ccxt/config error -> exit 2
         print(f"backfill: failed: {exc!r}")
@@ -328,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     backfill_parser.add_argument(
         "--until",
         help="ISO-8601 timezone-aware end (default: now)",
+    )
+    backfill_parser.add_argument(
+        "--checksum-only",
+        action="store_true",
+        help="print per-pair digests from stored rows and exit (no network)",
     )
 
     args = parser.parse_args(argv)

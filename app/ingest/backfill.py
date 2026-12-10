@@ -28,13 +28,19 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.domain import require_utc, timeframe_to_timedelta, to_decimal, to_utc
-from app.ingest.adapters import VenueAdapter
+from app.ingest.adapters import VenueAdapter, call_with_retry, is_listed
 from app.ingest.paginate import advance, is_done, plan_next
 
 logger = logging.getLogger(__name__)
 
 # D-02: default history depth is a fixed two years.
 DEFAULT_HISTORY_DAYS = 730
+
+# Runaway guards (RESEARCH Directive 3 / T-02-09). A correct pair needs at most
+# 59 pages (OKX 1h); the cap is generous but finite, and the wall clock stops a
+# slow-but-alive loop rather than letting it hammer the venue for hours.
+MAX_PAGES_PER_PAIR = 400
+MAX_WALL_CLOCK_SECONDS = 3600
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -63,6 +69,20 @@ class PairResult:
     rows_rejected: int
     first_bar: datetime | None
     last_bar: datetime | None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class PairChecksum:
+    """Deterministic digest of the stored rows for one ``(venue, instrument, tf)``."""
+
+    exchange: str
+    instrument: str
+    timeframe: str
+    bars: int
+    first_bar: datetime | None
+    last_bar: datetime | None
+    digest: str | None
 
 
 def _epoch_ms(dt: datetime) -> int:
@@ -120,6 +140,33 @@ async def _write_page(engine: AsyncEngine, params: list[dict]) -> tuple[int, int
     return written, rejected
 
 
+_BOUNDS_SQL = """
+SELECT min(open_time), max(open_time)
+FROM public.candles
+WHERE exchange = :exchange
+  AND instrument = :instrument
+  AND timeframe = :timeframe
+"""
+
+
+async def _stored_bounds(
+    engine: AsyncEngine, exchange: str, instrument: str, timeframe: str
+) -> tuple[datetime | None, datetime | None]:
+    """Read the true first/last stored bar for a pair (ingest role has SELECT)."""
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(_BOUNDS_SQL),
+                {
+                    "exchange": exchange,
+                    "instrument": instrument,
+                    "timeframe": timeframe,
+                },
+            )
+        ).one()
+    return row[0], row[1]
+
+
 async def backfill_pair(
     engine: AsyncEngine,
     adapter: VenueAdapter,
@@ -128,8 +175,8 @@ async def backfill_pair(
     since: datetime,
     until: datetime,
     *,
-    page_cap: int = 400,
-    wall_clock_seconds: int = 3600,
+    page_cap: int = MAX_PAGES_PER_PAIR,
+    wall_clock_seconds: int = MAX_WALL_CLOCK_SECONDS,
 ) -> PairResult:
     """Backfill one ``(venue, instrument, timeframe)`` pair page by page.
 
@@ -147,8 +194,6 @@ async def backfill_pair(
     rows_seen = 0
     rows_written = 0
     rows_rejected = 0
-    first_bar: datetime | None = None
-    last_bar: datetime | None = None
     pages = 0
 
     while cursor_ms < until_ms:
@@ -167,7 +212,11 @@ async def backfill_pair(
         if limit == 0:
             break
 
-        page = adapter.fetch_page(native, timeframe, cursor_ms, limit)
+        page = call_with_retry(
+            lambda since=cursor_ms, cap=limit: adapter.fetch_page(
+                native, timeframe, since, cap
+            )
+        )
         pages += 1
         rows_seen += len(page)
 
@@ -197,14 +246,11 @@ async def backfill_pair(
         page_written, page_rejected = await _write_page(engine, params)
         rows_written += page_written
         rows_rejected += page_rejected
-        if first_bar is None:
-            first_bar = params[0]["open_time"]
-        last_bar = params[-1]["open_time"]
 
         print(
             f"{adapter.venue} {instrument} {timeframe}: page {pages} "
             f"rows={len(rows)} written={page_written} rejected={page_rejected} "
-            f"last={last_bar.isoformat()}",
+            f"last={rows[-1][0]}",
             flush=True,
         )
 
@@ -212,6 +258,11 @@ async def backfill_pair(
         if is_done(len(page), adapter.page_size):
             break
 
+    # Report the *stored* coverage, not the in-flight page: a resumed run that
+    # wrote nothing this pass still reports the true first/last bar.
+    first_bar, last_bar = await _stored_bounds(
+        engine, adapter.venue, instrument, timeframe
+    )
     return PairResult(
         exchange=adapter.venue,
         instrument=instrument,
@@ -235,12 +286,34 @@ async def backfill(
     """Backfill every ``(coin, venue, timeframe)`` pair sequentially.
 
     Never runs pairs concurrently: one paced ccxt client per venue, one pair at
-    a time, so the venue's rate limit is honoured by construction.
+    a time, so the venue's rate limit is honoured by construction. A venue the
+    coin is not listed on is recorded as ``not listed`` and skipped — never a
+    missing-data error and never an aborted sweep.
     """
     results: list[PairResult] = []
     for coin in coins:
         instrument = f"{coin}/USDT"
         for adapter in adapters.values():
+            if not is_listed(adapter, instrument):
+                print(
+                    f"{adapter.venue} {instrument}: not listed on venue — skipped",
+                    flush=True,
+                )
+                for timeframe in timeframes:
+                    results.append(
+                        PairResult(
+                            exchange=adapter.venue,
+                            instrument=instrument,
+                            timeframe=timeframe,
+                            rows_seen=0,
+                            rows_written=0,
+                            rows_rejected=0,
+                            first_bar=None,
+                            last_bar=None,
+                            note="not listed",
+                        )
+                    )
+                continue
             for timeframe in timeframes:
                 results.append(
                     await backfill_pair(
@@ -248,3 +321,46 @@ async def backfill(
                     )
                 )
     return results
+
+
+# Deterministic digest over stored rows (RESEARCH E5). ``numeric::text`` is
+# canonical in Postgres, so the digest is stable across runs and sessions; the
+# ORDER BY inside string_agg makes it independent of physical row order.
+CHECKSUMS_SQL = """
+SELECT exchange,
+       instrument,
+       timeframe,
+       count(*)                AS bars,
+       min(open_time)          AS first_bar,
+       max(open_time)          AS last_bar,
+       md5(string_agg(
+           concat_ws('|', open_time::text, open::text, high::text,
+                          low::text, close::text, volume::text),
+           ',' ORDER BY open_time)) AS digest
+FROM public.candles
+GROUP BY exchange, instrument, timeframe
+ORDER BY exchange, instrument, timeframe
+"""
+
+
+async def checksums(engine: AsyncEngine) -> list[PairChecksum]:
+    """Return the per-pair digest table computed from stored rows only.
+
+    This is the idempotency proof (DATA-03): two runs over the same window must
+    produce identical digests and zero duplicate rows. It is read-only and
+    runs on the app role (SELECT + EXECUTE ``timeframe_interval``).
+    """
+    async with engine.connect() as conn:
+        rows = (await conn.execute(text(CHECKSUMS_SQL))).all()
+    return [
+        PairChecksum(
+            exchange=row[0],
+            instrument=row[1],
+            timeframe=row[2],
+            bars=row[3],
+            first_bar=row[4],
+            last_bar=row[5],
+            digest=row[6],
+        )
+        for row in rows
+    ]
