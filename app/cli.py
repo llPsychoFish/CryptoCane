@@ -6,6 +6,7 @@ Subcommands each use the least-privilege DSN for their job:
     inspect           app role  (APP_DATABASE_URL)     SELECT only
     write-sample      ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
     try-write-unclosed ingest role (INGEST_DATABASE_URL) deliberate guard rejection
+    backfill          ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
     seed              owner role (DATABASE_URL)         idempotent reference data
 
 `try-write-unclosed` drives the real database guard end-to-end and encodes the
@@ -17,6 +18,8 @@ Usage:
     python -m app.cli inspect
     python -m app.cli write-sample
     python -m app.cli try-write-unclosed [--expect-reject]
+    python -m app.cli backfill [--coins ...] [--exchanges ...] [--timeframes ...]
+                               [--since ISO-8601] [--until ISO-8601]
     python -m app.cli seed
 """
 from __future__ import annotations
@@ -30,7 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.db import app_engine, ingest_engine, owner_engine
-from app.seed import apply_seed
+from app.seed import COINS, apply_seed
 
 # Exit-code contract for `try-write-unclosed` (documented in the SUMMARY).
 EXIT_OK = 0
@@ -183,6 +186,89 @@ async def _try_write_unclosed(expect_reject: bool) -> int:
     return decide_exit_code(rejected=False, succeeded=True, expect_reject=expect_reject)
 
 
+def _parse_iso_utc(value: str) -> datetime:
+    """Parse an ISO-8601 value, rejecting a naive (timezone-less) datetime."""
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        raise ValueError(
+            f"{value!r} is not timezone-aware; pass an ISO-8601 UTC value"
+        )
+    return dt.astimezone(UTC)
+
+
+def _split_csv(value: str) -> list[str]:
+    """Split a comma list, dropping blanks and surrounding whitespace."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _print_backfill_results(results: list) -> None:
+    print(
+        f"{'exchange':<10} {'instrument':<10} {'tf':<4} {'written':>8} {'rejected':>8}  "
+        f"{'first_bar':<25} last_bar"
+    )
+    print("-" * 100)
+    for result in results:
+        first = result.first_bar.isoformat() if result.first_bar else "-"
+        last = result.last_bar.isoformat() if result.last_bar else "-"
+        print(
+            f"{result.exchange:<10} {result.instrument:<10} {result.timeframe:<4} "
+            f"{result.rows_written:>8} {result.rows_rejected:>8}  {first:<25} {last}"
+        )
+
+
+async def _backfill(args: argparse.Namespace) -> int:
+    """Backfill candles through the single write path (see ``app.ingest.backfill``)."""
+    # Imported lazily so `inspect`/`seed` never import ccxt.
+    from app.domain import timeframe_to_timedelta
+    from app.ingest.adapters import get_adapter
+    from app.ingest.backfill import DEFAULT_HISTORY_DAYS, BackfillAborted, backfill
+
+    now = datetime.now(UTC)
+    try:
+        since = (
+            _parse_iso_utc(args.since)
+            if args.since
+            else now - timedelta(days=DEFAULT_HISTORY_DAYS)
+        )
+        until = _parse_iso_utc(args.until) if args.until else now
+        for timeframe in _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]:
+            timeframe_to_timedelta(timeframe)  # fail fast on an unknown timeframe
+    except ValueError as exc:
+        print(f"backfill: {exc}")
+        return EXIT_OTHER_ERROR
+
+    if since >= until:
+        print(
+            f"backfill: --since ({since.isoformat()}) must be before "
+            f"--until ({until.isoformat()})"
+        )
+        return EXIT_OTHER_ERROR
+
+    coins = _split_csv(args.coins) if args.coins else list(COINS)
+    venues = (
+        _split_csv(args.exchanges) if args.exchanges else ["binance", "bybit", "okx"]
+    )
+    timeframes = (
+        _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]
+    )
+
+    engine = ingest_engine()
+    try:
+        adapters = {venue: get_adapter(venue) for venue in venues}
+        results = await backfill(engine, adapters, coins, timeframes, since, until)
+    except BackfillAborted as exc:
+        print(f"backfill: aborted: {exc}")
+        return EXIT_OTHER_ERROR
+    except Exception as exc:  # noqa: BLE001 - HTTP/ccxt/config error -> exit 2
+        print(f"backfill: failed: {exc!r}")
+        return EXIT_OTHER_ERROR
+    finally:
+        await engine.dispose()
+
+    _print_backfill_results(results)
+    return EXIT_OK
+
+
 async def _seed() -> int:
     engine = owner_engine()
     try:
@@ -219,6 +305,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub.add_parser("seed", help="idempotently seed reference data (owner role)")
 
+    backfill_parser = sub.add_parser(
+        "backfill",
+        help="paginate exchanges and store closed candles via upsert_closed (ingest role)",
+    )
+    backfill_parser.add_argument(
+        "--coins",
+        help="comma list of base symbols (default: every seeded coin)",
+    )
+    backfill_parser.add_argument(
+        "--exchanges",
+        help="comma list of venues (default: binance,bybit,okx)",
+    )
+    backfill_parser.add_argument(
+        "--timeframes",
+        help="comma list of 1h,4h,1d (default: 1h,4h,1d)",
+    )
+    backfill_parser.add_argument(
+        "--since",
+        help="ISO-8601 timezone-aware start (default: now - 730 days)",
+    )
+    backfill_parser.add_argument(
+        "--until",
+        help="ISO-8601 timezone-aware end (default: now)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -227,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_write_sample())
     if args.command == "try-write-unclosed":
         return asyncio.run(_try_write_unclosed(args.expect_reject))
+    if args.command == "backfill":
+        return asyncio.run(_backfill(args))
     if args.command == "seed":
         return asyncio.run(_seed())
 

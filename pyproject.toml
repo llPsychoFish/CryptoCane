@@ -12,6 +12,7 @@ dependencies = [
     "asyncpg",
     "alembic",
     "pandas>=3.1.2",
+    "ccxt==4.5.94",
 ]
 
 [dependency-groups]
