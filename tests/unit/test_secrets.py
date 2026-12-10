@@ -15,22 +15,28 @@ never joined to the next line.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # A credential assignment whose value is a real literal: a key ending in
-# PASSWORD/TOKEN/SECRET/API_KEY, then `=`, then a first value character that is
-# not `$`, a quote, whitespace, `<` or `{` (those are references/placeholders).
+# PASSWORD/TOKEN/SECRET/API_KEY, then `=`, then a quoted or bare token of at
+# least four secret-ish characters. The token class deliberately excludes `$`,
+# `{`, `<`, quotes, spaces, `*` and `|`, so `${...}` / `$VAR` / `<...>`
+# references, empty values and `sed` replacement programs such as
+# `s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${PW}|` never match.
 ASSIGNMENT_RE = (
     r"(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(PASSWORD|TOKEN|SECRET|API_KEY)"
-    r"[[:space:]]*=[[:space:]]*[\"']?[^$[:space:]\"'<{]"
+    r"[ \t]*=[ \t]*[\"']?[A-Za-z0-9._~+/-]{4,}([\"' \t]|$)"
 )
 # A DSN whose password segment looks like a literal secret: starts alphanumeric
 # and is at least four characters. `${...}` / `$VAR` / `<...>` / `{...}` do not match.
 DSN_RE = (
-    r"(postgresql([+]asyncpg)?|dsn)://[^:[:space:]]+:"
+    r"(postgresql([+]asyncpg)?|dsn)://[^: \t]+:"
     r"[A-Za-z0-9][A-Za-z0-9._~+/=-]{3,}@"
 )
 
@@ -48,6 +54,34 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
 def test_env_is_gitignored():
     result = _git("check-ignore", "-q", ".env")
     assert result.returncode == 0, ".env is not gitignored"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "POSTGRES_PASSWORD" + "=supersecret123",
+        'API_KEY' + '="abc123def456"',
+        "APP_TOKEN" + "='deadbeefcafe'",
+        "MY_SECRET" + " = 0f9a8b7c6d",
+    ],
+)
+def test_assignment_regex_flags_real_literals(line):
+    assert re.search(ASSIGNMENT_RE, line), line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "POSTGRES_PASSWORD=",
+        "POSTGRES_PASSWORD=${POSTGRES_PW}",
+        "API_KEY=$GITHUB_TOKEN",
+        "OWNER_PASSWORD=<owner-pw>",
+        '  -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${POSTGRES_PW}|" \\',
+        '  -e "s|^APP_PASSWORD=.*|APP_PASSWORD=${APP_PW}|" "$TMP_FILE"',
+    ],
+)
+def test_assignment_regex_ignores_placeholders_and_sed_programs(line):
+    assert not re.search(ASSIGNMENT_RE, line), line
 
 
 def test_no_credential_values_in_tracked_files():
