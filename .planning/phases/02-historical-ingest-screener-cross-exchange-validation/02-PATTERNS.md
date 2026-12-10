@@ -528,7 +528,7 @@ stating the package's purity rule, re-exports in `__all__`).
    screener/compare pure functions → report + CLI wiring.
 2. **`ccxt` is the only new dependency** and it carries a `[SUS]` package-audit verdict that
    RESEARCH line 279–287 explicitly judges a false positive. The plan must include
-   `checkpoint:human-verify` before `uv add ccxt==4.5.96`, and pin it in `uv.lock` — D-07's `1Dutc`
+   `checkpoint:human-verify` before `uv add ccxt==4.5.94`, and pin it in `uv.lock` — D-07's `1Dutc`
    behaviour depends on the adapter.
 3. **`config/reference_exchanges.toml` cannot be authored until after the backfill and the
    calibration run.** It is an output of Phase 2, not an input. The loader lands first; the file is

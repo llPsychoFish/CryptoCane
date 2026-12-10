@@ -234,7 +234,7 @@ Two independent confirmations remain useful because the suffix is a *default*, n
 
 | Library | Version | Purpose | Why Standard |
 |---|---|---|---|
-| `ccxt` | **4.5.96** ([VERIFIED: PyPI JSON API — uploaded 2026-12-04, `requires_python >=3.10`]) | Unified exchange REST client (already chosen; `ccxt.pro` is bundled, no separate package) | Single client for all three exchanges; the adapter source read this session confirms the OKX history-endpoint switch, timezone suffix and per-exchange caps |
+| `ccxt` | **4.5.94** ([VERIFIED: PyPI JSON API — uploaded 2026-11-23, `requires_python >=3.10`]; newest release ≥14 days old as of 2026-12-10 per the user's quarantine rule) | Unified exchange REST client (already chosen; `ccxt.pro` is bundled, no separate package) | Single client for all three exchanges; the adapter source read this session confirms the OKX history-endpoint switch, timezone suffix and per-exchange caps |
 | Python `tomllib` | stdlib (3.11+) | Parse the two committed TOML configs | Read-only, zero dependency; the repo runs 3.12.3 ([VERIFIED: .venv/bin/python `sys.version`]) |
 | `pydantic` | **2.14.4** ([VERIFIED: installed `pydantic.VERSION`]) | Schema for the two TOML files | Already the project's validation layer (pydantic-settings underneath) |
 | `pydantic-settings` | **2.16.4** ([VERIFIED: installed package version]) | Settings; exposes `TomlConfigSettingsSource` if a settings-native route is preferred | Already in `pyproject.toml`; `TomlConfigSettingsSource` confirmed importable in the venv this session |
@@ -638,7 +638,7 @@ spread_snapshot_bps = "0.8"
 | Dependency | Required By | Available | Version | Fallback |
 |---|---|---|---|---|
 | Python | everything | ✓ | 3.12.3 | — (repo `requires-python >=3.12`) |
-| `ccxt` | DATA-01 | ✗ — **not in `pyproject.toml` or the venv** | target 4.5.96 | none; must be added |
+| `ccxt` | DATA-01 | ✗ — **not in `pyproject.toml` or the venv** | target 4.5.94 | none; must be added |
 | PostgreSQL (Compose) | writes/reads/tests | ✓ (Phase 1 delivered) | 18 | — |
 | `pydantic` / `pydantic-settings` | config validation | ✓ | 2.14.4 / 2.16.4 | — |
 | `tomllib` | config parse | ✓ | stdlib | — |
@@ -982,7 +982,7 @@ Must return `0`. Runnable as the **app** role (it holds `EXECUTE` on `timeframe_
 | A4 | Spread snapshot = 5 readings/day (00/06/12/18 UTC + 1), reported as a median | §Screener Design → Spread snapshot | Fewer readings could miss a transiently wide book. Cosmetic to correctness — the field is labelled with N and date. |
 | A5 | Binance public REST is reachable from the eventual VPS region | §Environment Availability | If blocked, Binance data is absent for every coin and the screener must report it as unavailable rather than substitute another venue. Fallbacks listed (`data-api.binance.vision`). |
 | A6 | 30-day quote-volume window is a good liquidity proxy for 8 coins × 3 venues | §Screener Design → 30-day USDT quote volume | A 7-day window would be more reactive, 90-day more stable. Either is defensible; the report records the window so it is auditable. |
-| A7 | `ccxt` 4.5.96 is the right pin (registry `[SUS]` verdict judged a false positive) | §Package Legitimacy Audit | A defective adapter build would corrupt the backfill. Mitigated by the required `checkpoint:human-verify` before install and by the fixture-driven adapter tests. |
+| A7 | `ccxt` 4.5.94 is the right pin (registry `[SUS]` verdict judged a false positive; 4.5.94 chosen as newest release ≥14 days old) | §Package Legitimacy Audit | A defective adapter build would corrupt the backfill. Mitigated by the required `checkpoint:human-verify` before install and by the fixture-driven adapter tests. |
 
 **If this table were empty:** it is not — seven recommendations rest on design judgement rather than a verified source. The planner must carry each as a decision the user can override, not as a fact.
 
@@ -1065,7 +1065,7 @@ The DB suite is guarded: `tests/conftest.py` migrates `cryptocane_test` at sessi
 | Malicious/garbled exchange JSON (wrong types, `NaN`, string numbers) | Tampering | Parse through adapter with explicit `Decimal(str(...))`; validate sign/order before `upsert_closed` (guard already rejects bad signs, nulls). |
 | Credential leakage into fixtures or logs | Information Disclosure | Fixtures are public data; the existing `test_secrets.py` gate must pass unchanged; never log a DSN. |
 | SSRF via config-supplied URLs | Tampering | Only allow-list the three exchange base URLs; the `urls.api.public` override is restricted to the `binance.vision` fallback, not arbitrary hosts. |
-| Supply-chain compromise via `ccxt` install | Tampering | `checkpoint:human-verify` before `uv add ccxt==4.5.96` (package audit verdict `[SUS]`). |
+| Supply-chain compromise via `ccxt` install | Tampering | `checkpoint:human-verify` before `uv add ccxt==4.5.94` (package audit verdict `[SUS]`). |
 | DoS via unbounded pagination loop | Denial of Service | Planner asserts a page cap and a wall-clock ceiling; a runaway loop aborts with exit code `2`. |
 
 ## Sources

@@ -2,17 +2,17 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 2
-current_phase_name: Historical Ingest, Screener & Cross-Exchange Validation
-status: planning
+current_phase: 02
+current_phase_name: historical-ingest-screener-cross-exchange-validation
+status: executing
 stopped_at: Completed 01-03-PLAN.md (four services healthy, /health DB probe, secret hygiene)
-last_updated: "2026-12-09T11:45:23.000Z"
-last_activity: 2026-12-09
-last_activity_desc: "Completed quick task 261209-g8u: init-env bootstrap script + README quickstart"
+last_updated: "2026-12-10T07:06:53.554Z"
+last_activity: 2026-12-10
+last_activity_desc: Phase 02 execution started
 progress:
-  total_phases: 1
+  total_phases: 2
   completed_phases: 1
-  total_plans: 3
+  total_plans: 10
   completed_plans: 3
 ---
 
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-05)
 
 **Core value:** The backtester must tell the truth — signals must survive realistic fees, slippage, walk-forward testing and a buy-and-hold comparison.
-**Current focus:** Phase 01 — Foundation, Schema & Closed-Candle Invariant
+**Current focus:** Phase 02 — historical-ingest-screener-cross-exchange-validation
 
 ## Current Position
 
-Phase: 2 — Historical Ingest, Screener & Cross-Exchange Validation
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-09 — Completed quick task 261209-g8u: init-env bootstrap script + README quickstart
+Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
+Plan: 1 of 7
+Status: Executing Phase 02
+Last activity: 2026-12-10 — Phase 02 execution started
 
 Progress: [██████████] 100%
 
@@ -85,6 +85,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 01-03: Settings DSNs optional so a container boots with only its own role; app/db accessors raise at use; api/jobs get APP_DATABASE_URL, ingest INGEST_DATABASE_URL, only Alembic/cli seed use owner DATABASE_URL.
 - [Phase ?]: 01-03: container DSNs use postgres:5432 while host .env keeps localhost:55432; postgres data volume preserved across up --build (dev DB intact).
 - [Phase ?]: 01-03: secret scan matches credential values (literal assignment or DSN password), line-by-line so empty KEY= and ${...}/<...> placeholders do not false-positive.
+- [Phase 02] ccxt pin is `4.5.94` (uploaded 2026-11-23), not the newest release: a newly added package needs ≥14 days on PyPI. 4.5.95/4.5.96/4.5.97 are deliberately skipped; exact pin only, and the OKX `1Dutc` adapter behaviour D-07 depends on is unchanged in 4.5.x.
 
 ### Pending Todos
 
