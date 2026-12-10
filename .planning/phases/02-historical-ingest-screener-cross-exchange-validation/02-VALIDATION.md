@@ -27,6 +27,8 @@ created: 2026-12-09
 
 DB tests are guarded by `tests/conftest.py`: session-start migration of `cryptocane_test`, `current_database() = 'cryptocane_test'` assertion, and per-test truncation of `public.candles`. Reuse `owner_conn` / `ingest_conn` / `app_conn` — do not invent a parallel harness.
 
+**Data-faithfulness gate (repeatable, not CI):** `scripts/verify_ingest.py` checks a stored Binance bar against Binance's official archive (`data.binance.vision`, no `ccxt` in the path), the quote-volume units of all three venues, and the OKX `1Dutc` daily boundary on DST dates. It exits non-zero on any mismatch, so it can be re-run after adding coins or moving to the VPS. Fixture tests prove the adapter in isolation; this script proves the live dataset.
+
 ---
 
 ## Sampling Rate
@@ -83,9 +85,10 @@ DB tests are guarded by `tests/conftest.py`: session-start migration of `cryptoc
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
+| Stored Binance candles match the exchange's own archive; quote volumes are USDT on every venue; OKX daily bars are midnight-UTC and rebuild from 24 hourly bars | DATA-01, DATA-03, DATA-04 | Needs a populated dataset and live/external sources, so it cannot run in CI | Run `.venv/bin/python scripts/verify_ingest.py` after a backfill (and after adding coins or moving hosts). Exit 0 = all checks pass. Re-run against a second day with `--at`. |
 | Binance public REST reachable from deployment location | DATA-01 | Network geography; not reproducible in CI | Run `scripts/connectivity_test.py` against `api.binance.com`; record result; fallback `data-api.binance.vision` |
 | Volume floor / spread cap calibration from real data | DATA-04 | Requires a populated dataset to derive thresholds | Run `screen` after backfill, inspect percentile proposal, freeze values in committed config with date |
-| Reference-exchange map sign-off | DATA-06 | One-way-door decision (costly to reverse) | Review `config/reference_exchanges.toml` before commit; any override carries a written reason |
+| Reference-exchange map sign-off | DATA-06 | One-way-door decision (costly to reverse) | Review `config/reference_exchanges.toml` before commit; any override carries a written reason. If Binance wins the volume rule for most coins, the map is only valid where Binance is reachable — run `scripts/connectivity_test.py` from the VPS region **before paying for hosting**, and re-pick + re-run backtests if it is blocked. |
 
 *If none: "All phase behaviors have automated verification."*
 
