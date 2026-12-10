@@ -10,6 +10,7 @@ The arithmetic is pure and unit-testable without a database. The only I/O is
 :func:`load_completeness`, a single parameter-bound aggregate read through an
 app-role engine (``SELECT`` + ``timeframe_interval`` only).
 """
+
 from __future__ import annotations
 
 import statistics
@@ -47,7 +48,7 @@ SELECT exchange,
        min(open_time) AS first_bar,
        max(open_time) AS last_bar
 FROM public.candles
-WHERE (:instrument IS NULL OR instrument = :instrument)
+WHERE (CAST(:instrument AS text) IS NULL OR instrument = CAST(:instrument AS text))
 GROUP BY exchange, instrument, timeframe
 ORDER BY exchange, instrument, timeframe
 """
@@ -100,9 +101,9 @@ def completeness_from_bounds(
     else:
         expected_bars = int(span // interval) + 1
 
-    completeness_pct = (
-        Decimal(safe_bars) / Decimal(expected_bars) * Decimal(100)
-    ).quantize(_PCT_QUANTUM, rounding=ROUND_HALF_UP)
+    completeness_pct = (Decimal(safe_bars) / Decimal(expected_bars) * Decimal(100)).quantize(
+        _PCT_QUANTUM, rounding=ROUND_HALF_UP
+    )
     history_days = max(span.days, 0)
 
     return Completeness(
@@ -159,9 +160,7 @@ async def load_completeness(
     ]
 
 
-def sum_quote_volume(
-    raw_rows: list[list], index: int, drop_forming: bool = True
-) -> Decimal:
+def sum_quote_volume(raw_rows: list[list], index: int, drop_forming: bool = True) -> Decimal:
     """Sum the quote-volume column at ``index`` across raw kline rows.
 
     The forming (newest) bar is dropped by default: it is still changing and

@@ -330,11 +330,11 @@ def render_proposal(
         ),
         "```",
         "",
-        "## Observed sample statistics (raw percentile -> frozen bps)",
+        "## Observed sample statistics (derived bps -> frozen bps)",
         "",
         "```",
         format_table(
-            ["timeframe", "field", "raw_percentile", "frozen"],
+            ["timeframe", "field", "derived_bps", "frozen_bps"],
             [
                 [
                     timeframe,

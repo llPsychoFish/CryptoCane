@@ -7,6 +7,7 @@ Subcommands each use the least-privilege DSN for their job:
     write-sample      ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
     try-write-unclosed ingest role (INGEST_DATABASE_URL) deliberate guard rejection
     backfill          ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
+    calibrate         app role  (APP_DATABASE_URL)     SELECT + live order books; reports/ only
     seed              owner role (DATABASE_URL)         idempotent reference data
 
 `try-write-unclosed` drives the real database guard end-to-end and encodes the
@@ -20,14 +21,18 @@ Usage:
     python -m app.cli try-write-unclosed [--expect-reject]
     python -m app.cli backfill [--coins ...] [--exchanges ...] [--timeframes ...]
                                [--since ISO-8601] [--until ISO-8601] [--checksum-only]
+    python -m app.cli calibrate [--spread-samples N] [--write|--no-write]
     python -m app.cli seed
 """
+
 from __future__ import annotations
 
 import argparse
 import asyncio
+import statistics
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -126,8 +131,7 @@ async def _write_sample() -> int:
         await engine.dispose()
 
     print(
-        f"write-sample: upsert_closed returned {inserted} "
-        "(True = new row, False = already present)"
+        f"write-sample: upsert_closed returned {inserted} (True = new row, False = already present)"
     )
     return 0
 
@@ -164,8 +168,7 @@ async def _try_write_unclosed(expect_reject: bool) -> int:
             print("rejected as required")
         else:
             print(
-                "try-write-unclosed: unexpected database error "
-                f"(sqlstate={sqlstate}): {exc.orig}"
+                f"try-write-unclosed: unexpected database error (sqlstate={sqlstate}): {exc.orig}"
             )
         return decide_exit_code(
             rejected=(sqlstate == CHECK_VIOLATION),
@@ -190,9 +193,7 @@ def _parse_iso_utc(value: str) -> datetime:
     """Parse an ISO-8601 value, rejecting a naive (timezone-less) datetime."""
     dt = datetime.fromisoformat(value)
     if dt.tzinfo is None:
-        raise ValueError(
-            f"{value!r} is not timezone-aware; pass an ISO-8601 UTC value"
-        )
+        raise ValueError(f"{value!r} is not timezone-aware; pass an ISO-8601 UTC value")
     return dt.astimezone(UTC)
 
 
@@ -244,8 +245,7 @@ def _print_checksums(rows: list) -> None:
 
 
 BACKFILL_COST_EXPECTATION = (
-    "~1,924 fetch_ohlcv requests, ~883,000 rows, "
-    "~20-30 min wall clock (up to ~45 with retries)"
+    "~1,924 fetch_ohlcv requests, ~883,000 rows, ~20-30 min wall clock (up to ~45 with retries)"
 )
 
 
@@ -274,9 +274,7 @@ async def _backfill(args: argparse.Namespace) -> int:
     now = datetime.now(UTC)
     try:
         since = (
-            _parse_iso_utc(args.since)
-            if args.since
-            else now - timedelta(days=DEFAULT_HISTORY_DAYS)
+            _parse_iso_utc(args.since) if args.since else now - timedelta(days=DEFAULT_HISTORY_DAYS)
         )
         until = _parse_iso_utc(args.until) if args.until else now
         for timeframe in _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]:
@@ -287,18 +285,13 @@ async def _backfill(args: argparse.Namespace) -> int:
 
     if since >= until:
         print(
-            f"backfill: --since ({since.isoformat()}) must be before "
-            f"--until ({until.isoformat()})"
+            f"backfill: --since ({since.isoformat()}) must be before --until ({until.isoformat()})"
         )
         return EXIT_OTHER_ERROR
 
     coins = _split_csv(args.coins) if args.coins else list(COINS)
-    venues = (
-        _split_csv(args.exchanges) if args.exchanges else ["binance", "bybit", "okx"]
-    )
-    timeframes = (
-        _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]
-    )
+    venues = _split_csv(args.exchanges) if args.exchanges else ["binance", "bybit", "okx"]
+    timeframes = _split_csv(args.timeframes) if args.timeframes else ["1h", "4h", "1d"]
 
     print(
         f"backfill: window {since.isoformat()} .. {until.isoformat()} | "
@@ -335,11 +328,374 @@ async def _backfill(args: argparse.Namespace) -> int:
     if failed:
         print(f"backfill: {len(failed)} pair(s) FAILED after retries:")
         for result in failed:
-            print(
-                f"  - {result.exchange} {result.instrument} {result.timeframe}: "
-                f"{result.note}"
-            )
+            print(f"  - {result.exchange} {result.instrument} {result.timeframe}: {result.note}")
     return backfill_exit_code(results)
+
+
+def _git_sha() -> str:
+    """Short git SHA for the proposal stamp, or ``"unknown"`` when unavailable."""
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return "unknown"
+    sha = result.stdout.strip()
+    return sha if result.returncode == 0 and sha else "unknown"
+
+
+def _config_note() -> str:
+    """Report whether the frozen config exists, without ever writing to it."""
+    from app.configs import ConfigError, config_fingerprint, load_required_configs
+
+    try:
+        loaded = load_required_configs()
+    except ConfigError:
+        return "config: not yet frozen (no config/*.toml); this is a proposal only"
+    return f"config: {config_fingerprint(loaded)}"
+
+
+async def _newest_daily_open(engine) -> datetime:
+    """UTC open time of the newest stored closed daily bar (the volume cutoff)."""
+    async with engine.connect() as conn:
+        value = (
+            await conn.execute(
+                text("SELECT max(open_time) FROM public.candles WHERE timeframe = '1d'")
+            )
+        ).scalar_one()
+    if value is None:
+        raise ValueError("no stored daily candles to derive a volume window from")
+    return value
+
+
+async def _pairwise_samples(engine) -> dict[str, dict[str, list[float]]]:
+    """Every pairwise venue ``bps_diff`` per timeframe/field, from stored rows.
+
+    Reference-independent on purpose: all venue pairs are compared, so the
+    tolerances can be frozen before the reference map is chosen (D-09). ``align``
+    stores prices as ``(open, high, low, close)``; that order is the field index.
+    """
+    from app.compare.align import align_rows
+    from app.compare.tolerances import bps_diff
+
+    venues = ("binance", "bybit", "okx")
+    fields = ("open", "high", "low", "close")
+    pairwise: dict[str, dict[str, list[float]]] = {
+        timeframe: {field: [] for field in fields} for timeframe in ("1h", "4h", "1d")
+    }
+    async with engine.connect() as conn:
+        instruments = [
+            row[0]
+            for row in (
+                await conn.execute(
+                    text("SELECT DISTINCT instrument FROM public.candles ORDER BY instrument")
+                )
+            ).all()
+        ]
+        for instrument in instruments:
+            for timeframe in ("1h", "4h", "1d"):
+                rows = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT exchange, instrument, timeframe, open_time,
+                                   open, high, low, close
+                            FROM public.candles
+                            WHERE instrument = :instrument AND timeframe = :timeframe
+                            ORDER BY open_time
+                            """
+                        ),
+                        {"instrument": instrument, "timeframe": timeframe},
+                    )
+                ).all()
+                if not rows:
+                    continue
+                for bar in align_rows(rows, venues):
+                    present = sorted(bar.prices)
+                    if len(present) < 2:
+                        continue
+                    for i in range(len(present)):
+                        for j in range(i + 1, len(present)):
+                            left = bar.prices[present[i]]
+                            right = bar.prices[present[j]]
+                            for index, field in enumerate(fields):
+                                pairwise[timeframe][field].append(
+                                    float(bps_diff(left[index], right[index]))
+                                )
+    return pairwise
+
+
+async def _calibrate(args: argparse.Namespace) -> int:
+    """Measure the backfilled data and emit a dated threshold proposal (D-09/D-11)."""
+    from app.ingest.adapters import fetch_quote_volume, get_adapter
+    from app.ingest.book import fetch_spread_snapshot
+    from app.screener.calibrate import (
+        LAUNCH_COINS,
+        CoinCalibrationInput,
+        propose_thresholds,
+        render_proposal,
+        write_proposal_report,
+    )
+    from app.screener.metrics import load_completeness
+    from app.screener.tables import format_table
+
+    calibrated_at = datetime.now(UTC).date()
+    git_sha = _git_sha()
+    launch = set(LAUNCH_COINS)
+
+    engine = app_engine()
+    try:
+        completeness = await load_completeness(engine)
+        volume_window_end = await _newest_daily_open(engine)
+        pairwise = await _pairwise_samples(engine)
+    except Exception as exc:  # noqa: BLE001 - DB/config error -> exit 2
+        print(f"calibrate: failed to read stored data: {exc!r}")
+        return EXIT_OTHER_ERROR
+    finally:
+        await engine.dispose()
+
+    if not completeness:
+        print("calibrate: no stored candles to calibrate from — run `backfill` first")
+        return EXIT_OTHER_ERROR
+
+    # One completeness per (coin, venue): prefer the 1h series for the >=99% gate.
+    metric_by_key = {}
+    for series in completeness:
+        if series.bars == 0:
+            continue
+        key = (series.instrument.split("/")[0], series.exchange)
+        if key not in metric_by_key or series.timeframe == "1h":
+            metric_by_key[key] = series
+
+    listed_by_coin: dict[str, set[str]] = {}
+    last_bar_by_coin: dict[str, datetime] = {}
+    for series in completeness:
+        if series.bars == 0:
+            continue
+        coin = series.instrument.split("/")[0]
+        listed_by_coin.setdefault(coin, set()).add(series.exchange)
+        last = last_bar_by_coin.get(coin)
+        last_bar_by_coin[coin] = series.last_bar if last is None else max(last, series.last_bar)
+
+    venues = ("binance", "bybit", "okx")
+    measured: dict[tuple[str, str], dict] = {}
+    failures: list[str] = []
+    adapters: dict[str, object] = {}
+    try:
+        for coin in COINS:
+            instrument = f"{coin}/USDT"
+            for venue in venues:
+                if venue not in listed_by_coin.get(coin, set()):
+                    continue
+                if venue not in adapters:
+                    try:
+                        adapters[venue] = get_adapter(venue)
+                    except Exception as exc:  # noqa: BLE001 - build failure is a finding
+                        failures.append(f"{coin} {venue}: client build failed: {exc!r}")
+                        measured[(coin, venue)] = {"volume": None, "spread": None}
+                        continue
+                adapter = adapters[venue]
+                volume = None
+                try:
+                    volume = fetch_quote_volume(adapter, instrument, days=30)
+                except Exception as exc:  # noqa: BLE001 - a failed fetch is a finding
+                    failures.append(f"{coin} {venue}: quote volume failed: {exc!r}")
+                spread = None
+                try:
+                    spread = await fetch_spread_snapshot(
+                        adapter, instrument, samples=args.spread_samples
+                    )
+                except Exception as exc:  # noqa: BLE001 - a failed snapshot is a finding
+                    failures.append(f"{coin} {venue}: spread snapshot failed: {exc!r}")
+                measured[(coin, venue)] = {"volume": volume, "spread": spread}
+    finally:
+        for adapter in adapters.values():
+            close = getattr(getattr(adapter, "client", None), "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - best-effort teardown
+                    pass
+
+    coin_inputs: list[CoinCalibrationInput] = []
+    for coin in COINS:
+        venue_metrics = {}
+        volumes = {}
+        spreads: dict[str, Decimal | None] = {}
+        for venue in venues:
+            metrics = metric_by_key.get((coin, venue))
+            if metrics is None:
+                continue
+            venue_metrics[venue] = metrics
+            entry = measured.get((coin, venue), {"volume": None, "spread": None})
+            if entry["volume"] is not None:
+                volumes[venue] = entry["volume"]
+            snapshot = entry["spread"]
+            spreads[venue] = snapshot.spread_bps if snapshot is not None else None
+        if venue_metrics:
+            coin_inputs.append(
+                CoinCalibrationInput(
+                    coin=coin,
+                    role="launch" if coin in launch else "candidate",
+                    venue_metrics=venue_metrics,
+                    quote_volume_30d=volumes,
+                    spread_bps=spreads,
+                )
+            )
+
+    try:
+        proposal = propose_thresholds(coin_inputs, pairwise, calibrated_at, git_sha)
+    except ValueError as exc:
+        print(f"calibrate: {exc}")
+        return EXIT_OTHER_ERROR
+
+    # Per-coin coverage table — ineligible coins stay visible, never dropped.
+    coin_rows: list[dict[str, str]] = []
+    for coin in COINS:
+        listed = sorted(listed_by_coin.get(coin, set()))
+        volumes_here = [measured.get((coin, venue), {}).get("volume") for venue in listed]
+        present_volumes = [value for value in volumes_here if value is not None]
+        best_volume = max(present_volumes) if present_volumes else None
+        spread_values = []
+        for venue in listed:
+            snapshot = measured.get((coin, venue), {}).get("spread")
+            if snapshot is not None and snapshot.spread_bps is not None:
+                spread_values.append(snapshot.spread_bps)
+        median_spread = statistics.median(spread_values) if spread_values else None
+        last = last_bar_by_coin.get(coin)
+        last_date = last.date().isoformat() if last is not None else "n/a"
+        venue_count = len(listed)
+        if venue_count < 2:
+            status = "EXCLUDED"
+            note = (
+                f"single venue ({', '.join(listed) if listed else 'none'} only); "
+                f"market ended {last_date}; fails listed>=2of3"
+            )
+        elif coin in launch:
+            status = "launch"
+            note = "calibration input"
+        else:
+            status = "candidate"
+            note = "candidate"
+        coin_rows.append(
+            {
+                "coin": coin,
+                "role": "launch" if coin in launch else "candidate",
+                "venues": str(venue_count),
+                "volume_30d": f"{best_volume:,.0f}" if best_volume is not None else "n/a",
+                "spread_bps": f"{median_spread:.4f}" if median_spread is not None else "n/a",
+                "status": status,
+                "note": note,
+            }
+        )
+
+    thresholds = proposal.thresholds
+    print(
+        f"calibrate: volume_window_end={volume_window_end.isoformat()} "
+        f"calibrated_at={calibrated_at.isoformat()} git_sha={git_sha}"
+    )
+    print(_config_note())
+    print()
+    print("proposed thresholds:")
+    print(
+        format_table(
+            ["threshold", "value"],
+            [
+                ["volume_floor_usdt", str(thresholds.volume_floor_usdt)],
+                ["spread_cap_bps", str(thresholds.spread_cap_bps)],
+                ["completeness_min_pct", str(thresholds.completeness_min_pct)],
+                ["history_min_days", str(thresholds.history_min_days)],
+            ],
+            ["l", "r"],
+        )
+    )
+    print()
+    print("per-timeframe tolerances (bps):")
+    print(
+        format_table(
+            ["timeframe", "close", "open", "high", "low"],
+            [
+                [
+                    timeframe,
+                    str(tolerances.close),
+                    str(tolerances.open),
+                    str(tolerances.high),
+                    str(tolerances.low),
+                ]
+                for timeframe, tolerances in thresholds.tolerances.items()
+            ],
+            ["l", "r", "r", "r", "r"],
+        )
+    )
+    print()
+    print("launch-coin volume distribution (30-day USDT quote volume):")
+    print(
+        format_table(
+            ["coin", "volume_30d"],
+            [[coin, f"{volume:,.0f}"] for coin, volume in proposal.volume_distribution],
+            ["l", "r"],
+        )
+    )
+    print()
+    print("launch-coin spread distribution (median snapshot, bps):")
+    print(
+        format_table(
+            ["coin", "spread_bps"],
+            [[coin, f"{spread:.4f}"] for coin, spread in proposal.spread_distribution],
+            ["l", "r"],
+        )
+    )
+    print()
+    print("coin coverage:")
+    print(
+        format_table(
+            ["coin", "role", "venues", "volume_30d", "spread_bps", "status", "note"],
+            [
+                [
+                    row["coin"],
+                    row["role"],
+                    row["venues"],
+                    row["volume_30d"],
+                    row["spread_bps"],
+                    row["status"],
+                    row["note"],
+                ]
+                for row in coin_rows
+            ],
+            ["l", "l", "r", "r", "r", "l", "l"],
+        )
+    )
+
+    if failures:
+        print()
+        print(f"calibrate: {len(failures)} measurement(s) failed (reported, not hidden):")
+        for failure in failures:
+            print(f"  - {failure}")
+
+    if args.no_write:
+        print()
+        print("calibrate: --no-write set; no report written")
+        return EXIT_OK
+
+    report = render_proposal(
+        proposal,
+        volume_window_end=volume_window_end.isoformat(),
+        coin_rows=coin_rows,
+        spread_samples=args.spread_samples,
+    )
+    try:
+        path = write_proposal_report(Path("reports"), calibrated_at, report)
+    except OSError as exc:
+        print(f"calibrate: could not write report: {exc}")
+        return EXIT_OTHER_ERROR
+    print()
+    print(f"calibrate: wrote {path}")
+    return EXIT_OK
 
 
 async def _seed() -> int:
@@ -414,6 +770,31 @@ def main(argv: list[str] | None = None) -> int:
         "gap left in the middle of a pair's history)",
     )
 
+    calibrate_parser = sub.add_parser(
+        "calibrate",
+        help="measure the backfilled data and emit a dated threshold proposal "
+        "(reads candles + live order books; writes reports/ only)",
+    )
+    calibrate_parser.add_argument(
+        "--spread-samples",
+        type=int,
+        default=5,
+        help="order-book readings per (coin, venue) (default: 5, one burst)",
+    )
+    calibrate_parser.add_argument(
+        "--write",
+        dest="no_write",
+        action="store_false",
+        help="write reports/thresholds-proposal-YYYY-MM-DD.md (default)",
+    )
+    calibrate_parser.add_argument(
+        "--no-write",
+        dest="no_write",
+        action="store_true",
+        help="print the distributions and proposal only; write nothing",
+    )
+    calibrate_parser.set_defaults(no_write=False)
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -424,6 +805,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_try_write_unclosed(args.expect_reject))
     if args.command == "backfill":
         return asyncio.run(_backfill(args))
+    if args.command == "calibrate":
+        return asyncio.run(_calibrate(args))
     if args.command == "seed":
         return asyncio.run(_seed())
 

@@ -19,6 +19,7 @@ from app.screener.calibrate import (
     CoinCalibrationInput,
     _percentile,
     propose_thresholds,
+    render_proposal,
     write_proposal_report,
 )
 from app.screener.metrics import completeness_from_bounds
@@ -171,3 +172,32 @@ def test_proposal_report_never_overwrites(tmp_path):
     assert second.name == "thresholds-proposal-2026-12-10-2.md"
     assert first.read_text(encoding="utf-8") == "first"
     assert second.read_text(encoding="utf-8") == "second"
+
+
+def test_render_proposal_holds_stamp_fields():
+    proposal = propose_thresholds(_launch_coins(), _pairwise(), date(2026, 12, 10), "abc1234")
+    rendered = render_proposal(
+        proposal,
+        volume_window_end="2026-12-09T00:00:00+00:00",
+        coin_rows=[
+            {
+                "coin": "TON",
+                "role": "candidate",
+                "venues": "1",
+                "volume_30d": "n/a",
+                "spread_bps": "n/a",
+                "status": "EXCLUDED",
+                "note": "single venue (binance only); market ended 2026-06-30; fails listed>=2of3",
+            }
+        ],
+        spread_samples=5,
+    )
+
+    assert "2026-12-10" in rendered
+    assert "abc1234" in rendered
+    assert "2026-12-09T00:00:00+00:00" in rendered
+    assert "volume_floor_usdt" in rendered
+    assert "spread_cap_bps" in rendered
+    assert "p99.9" in rendered
+    assert "derived from stored data" in rendered.lower()
+    assert "TON" in rendered and "EXCLUDED" in rendered
