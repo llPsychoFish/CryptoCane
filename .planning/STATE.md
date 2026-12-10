@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 02
 current_phase_name: historical-ingest-screener-cross-exchange-validation
 status: executing
-stopped_at: Completed 02-02-PLAN.md
-last_updated: "2026-12-10T07:41:49.524Z"
+stopped_at: Completed 02-04-PLAN.md
+last_updated: "2026-12-10T07:53:40.868Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 02 execution started
 progress:
   total_phases: 2
   completed_phases: 1
   total_plans: 10
-  completed_plans: 5
+  completed_plans: 6
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
-Plan: 3 of 7
+Plan: 4 of 7
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 02 execution started
 
-Progress: [█████░░░░░] 50%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [█████░░░░░] 50%
 | Phase 01 P03 | 18 | 3 tasks | 13 files |
 | Phase 02 P01 | 9 | 3 tasks | 9 files |
 | Phase 02 P02 | 5 | 3 tasks | 5 files |
+| Phase 02 P04 | 15 | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -90,6 +91,9 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase 02] ccxt pin is `4.5.94` (uploaded 2026-11-23), not the newest release: a newly added package needs ≥14 days on PyPI. 4.5.95/4.5.96/4.5.97 are deliberately skipped; exact pin only, and the OKX `1Dutc` adapter behaviour D-07 depends on is unchanged in 4.5.x.
 - [Phase 02]: 02-01: ccxt pinned at 4.5.94 (14-day quarantine, human-approved); backfill writes per-row via upsert_closed with per-page txn + row fallback, forming-bar prefilter, page-cap/wall-clock abort.
 - [Phase ?]: Plan 02-02: committed config (reference map/universe/thresholds) loaded by one strict tomllib+pydantic loader returning a sha256[:12] content hash; extra=forbid + cross-file validators fail loudly (D-06/D-13)
+- [Phase ?]: 02-04: completeness_from_bounds takes keyword-only exchange/instrument so Completeness can be populated from the DB reader
+- [Phase ?]: 02-04: classify_prices uses a unique-max pairwise conflict rule (the research E9 minority formula returned ambiguous for a real odd-one-out)
+- [Phase ?]: 02-04: RuleResult.narrow_miss is a computed property; select_reference accepts dict or ReferenceEntry and returns None when no venue clears 99%
 
 ### Pending Todos
 
@@ -145,6 +149,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-10T07:41:49.505Z
-Stopped at: Completed 02-02-PLAN.md
+Last session: 2026-12-10T07:53:40.846Z
+Stopped at: Completed 02-04-PLAN.md
 Resume file: None

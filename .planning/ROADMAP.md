@@ -82,7 +82,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Artifact**: Backfill CLI run summary, screener table, cross-exchange disagreement report, committed `reference_exchanges` config.
 **Research**: thorough — Binance public-endpoint reachability from the deployment location, per-exchange rate-limit weights, pagination edge behaviour and symbol renames (e.g. MATIC→POL) must be verified before the backfill is trusted.
-**Plans:** 2/7 plans executed
+**Plans:** 3/7 plans executed
 **Wave 1**
 
 - [x] 02-01-PLAN.md — ccxt install checkpoint + end-to-end ingest tracer (one Binance 1h page → `upsert_closed` → `inspect`), adapters/planner/backfill, pagination + write-path tests
@@ -91,7 +91,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Wave 2** *(blocked on Wave 1 completion)*
 
 - [ ] 02-03-PLAN.md — Candidate seed migration `0008`, full 13 × 3 × 3 backfill with resume/runaway guards, quote-volume fetch, OKX `1Dutc` fixture proof, idempotency + no-forming-bar tests
-- [ ] 02-04-PLAN.md — Pure screener metrics/rules and cross-exchange alignment/bps comparator with the third-exchange tiebreak
+- [x] 02-04-PLAN.md — Pure screener metrics/rules and cross-exchange alignment/bps comparator with the third-exchange tiebreak
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -220,7 +220,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation, Schema & Closed-Candle Invariant | 3/3 | Complete    | 2026-12-08 |
-| 2. Historical Ingest, Screener & Cross-Exchange Validation | 2/7 | In Progress|  |
+| 2. Historical Ingest, Screener & Cross-Exchange Validation | 3/7 | In Progress|  |
 | 3. Live Streaming, Gap Repair & Health Alerts | 0/TBD | Not started | - |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |
 | 5. Backtester, Walk-Forward & Audit (GATE) | 0/TBD | Not started | - |
