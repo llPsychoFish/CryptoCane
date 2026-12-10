@@ -123,13 +123,21 @@ coverage:
   - id: D7
     description: "The real 730-day, 13-coin x 3-venue x 3-timeframe sweep is actually executed against the exchange APIs"
     requirement: DATA-01
-    verification: []
-    human_judgment: true
-    rationale: "Live network run (~1,924 requests, ~20-30 min, writes the dev database). Deferred by the operator until plan close-out; not reproducible from the offline suite. Run: python -m app.cli backfill"
+    verification:
+      - kind: manual_procedural
+        ref: "python -m app.cli backfill, 2026-12-10 (window 2024-12-10T12:18Z..2026-12-10T12:18Z): 1,618 fetch requests, 0 failed pairs, 0 rejected rows, 832,136 rows stored"
+        status: pass
+      - kind: manual_procedural
+        ref: "second run immediately after: 0 fetch requests, 0 inserts, --checksum-only output byte-identical"
+        status: pass
+      - kind: manual_procedural
+        ref: "scripts/verify_ingest.py: 7/7 (Binance archive fidelity, quote-volume units, OKX daily boundary on 2 DST dates)"
+        status: pass
+    human_judgment: false
 actuals:
   tokens: 19000
   tasks: 3
-  commits: 3
+  commits: 6
 metrics:
   duration: "n/a (tasks 1-2 in an earlier session; task 3 finished manually during close-out)"
   completed: "2026-12-10"
@@ -137,12 +145,28 @@ metrics:
 
 # Phase 2 Plan 3: Full-Scope Ingestion & Idempotency Summary
 
-**All 13 coins backfill through the single `upsert_closed` gate with per-venue quote volume, resumable pagination and runaway guards, proven idempotent by stored-row checksums and by OKX daily bars captured on real midnight-UTC fixtures.**
+**All 13 coins backfill through the single `upsert_closed` gate with per-venue quote volume, resumable pagination and runaway guards, proven idempotent by stored-row checksums and by OKX daily bars captured on real midnight-UTC fixtures. The real 730-day sweep ran to completion: 1,618 requests, 0 failed pairs, 0 rejections, 832,136 rows, and an immediate second run wrote nothing.**
+
+## Real-Data Gate (2026-12-10)
+
+Window `2024-12-10T12:18:03Z .. 2026-12-10T12:18:03Z`, venues binance/bybit/okx, 13 coins, 1h/4h/1d.
+
+| Gate point | Result |
+|---|---|
+| Per-pair coverage | 108 of 111 pairs at exactly 17,519 / 4,379 / 729 bars; every pair satisfies `bars == (last - first)/tf + 1`; 0 interior gaps from the `lag()` query |
+| Rejected rows | 0 across all 1,618 pages |
+| Request count | **1,618** — exactly the per-pair arithmetic: 10 fully listed coins × 148 (binance 47 + bybit 24 + okx 77) + ETH 101 (bybit+okx replay) + TON-binance 37; BTC needed 0 (already complete) |
+| Hand spot-check | BTC/USDT 1h 2026-06-15 12:00Z: stored OHLCV identical to all three venues' live responses **and** to Binance's official archive CSV (`data.binance.vision`), with `ccxt` out of the path |
+| Date range | first 1h 2024-12-10 13:00 (first fully closed hour), last 1h 2026-12-10 11:00, 4h 08:00, 1d 2026-12-09 — all closed; 0 forming bars stored |
+| Second run | 0 fetch requests, 0 inserts, `--checksum-only` byte-identical; 832,136 rows before and after |
+| OKX daily | 0 non-midnight `1d` bars stored anywhere; daily bar rebuilds exactly from its 24 hourly bars on 2026-06-15, 2026-03-29 and 2026-10-25 (DST dates) |
+
+**TON finding (exchange-side, not a bug):** `TON/USDT` is not listed on bybit or okx, and its binance market ends at 2026-06-30 (13,598 / 3,399 / 567 bars, structurally continuous). It therefore fails the `listed >= 2 of 3` admission rule and its history stops 163 days before the window end. Recorded, never interpolated. `02-05`/`02-06` must expect TON to be ineligible.
 
 ## Performance
 
-- **Duration:** split across sessions (tasks 1-2 earlier; task 3 closed out manually)
-- **Tasks:** 3
+- **Duration:** split across sessions (tasks 1-2 earlier; task 3 closed out manually; the real sweep and its fixes in the final session)
+- **Tasks:** 3 (+3 follow-up fix commits)
 - **Files modified:** 10 (6 created, 4 modified)
 - **Tests:** full suite 168 passed; 28 DB-marked tests passed (`pytest -m db`)
 
@@ -161,6 +185,12 @@ Each task was committed atomically:
 1. **Task 1: seed the 5 candidate coins via migration 0008** — `cdc7a8b` (feat)
 2. **Task 2: full-scope backfill, quote-volume fetch, resume and runaway guards** — `1aec0e3` (feat)
 3. **Task 3: OKX daily UTC boundary on real fixtures + checksum idempotency proof** — `cd62f62` (test)
+
+Follow-ups forced by the real sweep:
+
+4. **Retry transport errors, isolate failed pairs, resume from tail** — `0fadb55` (fix)
+5. **`backfill --full` replay to repair interior gaps** — `a7d4e03` (fix)
+6. **Repeatable data-faithfulness script** — `494a0e7` (test)
 
 **Plan metadata:** `docs(02-03): complete plan` (this commit)
 
@@ -194,14 +224,26 @@ Each task was committed atomically:
 - **Fix:** Finished task 3 in the orchestrator: added `test_idempotent_full_rerun` (checksum table equality, zero duplicate rows, zero second-run writes), ran the full suite, then committed the tests and this summary separately.
 - **Verification:** `pytest -q` → 168 passed; `pytest -m db` → 28 passed.
 
+### Robustness patch (found by the first real sweep)
+
+The first live sweep aborted at 196 requests on a transient `ccxt.NetworkError('bybit GET .../kline?symbol=ETHUSDT...')`. The re-probe of the identical request succeeded seconds later, so it was transport, not a block. Three commits fixed the behavior the plan already promised:
+
+- `0fadb55` `fix(02-03): retry transient errors, isolate failed pairs, resume from tail` — `call_with_retry` now retries `NetworkError`/`RequestTimeout` with exponential backoff + jitter (5 attempts), rate-limits back off 4× longer, non-retryable errors still fail immediately; `backfill()` records a `failed:` pair, keeps sweeping and makes the CLI exit non-zero; `backfill_pair` resumes at `last_bar + timeframe` only when stored history starts at the window, otherwise replays from `since` (protects against the 30-day tracer rows on bybit/okx ETH).
+- `a7d4e03` `fix(02-03): add backfill --full to replay the window and repair interior gaps` — tail resume cannot heal a hole left mid-history, so `--full` threads `resume=False` and relies on the append-only write path to fill only what is missing.
+- `494a0e7` `test(02-03): make the data-faithfulness checks repeatable` — `scripts/verify_ingest.py` (archive fidelity, quote-volume units, OKX daily on DST dates) with a non-zero exit and a proven-failing run.
+
+New tests: transient retried then succeeds; exhausted retries raise after five attempts; non-retryable (`BadSymbol`) never retried; rate-limit backs off longer; one failed pair isolated with a non-zero exit while the good venue stores its bars; resume from `last_bar + tf`; stale-history replay from `since`; `--full` replay writes nothing over complete data. Suite: 176 passed, 32 DB tests.
+
 ### Fault-injection check (test can fail)
 
-The idempotency test was proven able to fail before being accepted: `public.upsert_closed` was temporarily replaced on the **test** database with a `DO UPDATE` variant, and a re-run returning a revised volume produced differing digests and 27 second-run writes. The test failed on `first_checksums == second_checksums` (index 0, `binance BTC/USDT 1d`: `2ac6d399…` vs `e662cdd0…`). The original append-only function was then restored and re-verified (`DO NOTHING` present, `DO UPDATE` absent).
+The idempotency test was proven able to fail before being accepted: `public.upsert_closed` was temporarily replaced on the **test** database with a `DO UPDATE` variant, and a re-run returning a revised volume produced differing digests and 27 second-run writes. The test failed on `first_checksums == second_checksums` (index 0, `binance BTC/USDT 1d`: `2ac6d399…` vs `e662cdd0…`). The original append-only function was then restored and re-verified (`DO NOTHING` present, `DO UPDATE` absent). The same injection also made the resume-based rerun test red when tail resume was temporarily disabled, so the full-rerun test can fail too.
 
 ## Issues Encountered
 
 - The only `upsert_closed` DDL in the repo is append-only; there is no staging table or batch insert, and the ingest role has `EXECUTE` on the function but **no** `INSERT` on `public.candles` (verified against the test DB).
-- The real 13-coin backfill has **not** been executed yet. Offline tests drive the same code path through stub adapters; the live run is tracked as coverage D7 (`human_judgment: true`).
+- The first live sweep exposed the missing transport retry and whole-sweep abort; both are fixed above and re-proven by the completed sweep.
+- `TON/USDT` is single-venue and its binance market ended 2026-06-30 — an exchange-side fact recorded as a finding, not a gap to fill.
+- The 30-day quote-volume totals move daily (Binance 60.22B → 59.35B between two runs minutes apart), so `02-06` now records `volume_window_end` (data cutoff) alongside `frozen_at` (selection date) to keep a close reference call reproducible.
 
 ## User Setup Required
 
@@ -210,7 +252,10 @@ None — no external service configuration required.
 ## Next Phase Readiness
 
 - 02-04 (screener/comparator) is complete and depends only on pure functions.
-- 02-05 (calibration) needs a populated `public.candles` for all 13 coins; run `python -m app.cli backfill` (expect ~1,924 requests / ~883k rows / ~20-30 min) before calibrating. Re-running the same command is the resume mechanism and should write 0 rows.
+- `public.candles` is populated: 832,136 rows for all 13 coins on every venue that lists them, 730-day window, zero interior gaps.
+- 02-05 (calibration) can proceed. Expect TON to be ineligible (single venue, market ended 2026-06-30) and treat that as data, not a failure.
+- Re-running `python -m app.cli backfill` is the resume mechanism and writes 0 rows when no bar has closed; `--full` replays the window to repair a hole.
+- Run `scripts/verify_ingest.py` after adding coins or moving hosts; it exits non-zero on any fidelity mismatch.
 
 ---
 *Phase: 02-historical-ingest-screener-cross-exchange-validation*
