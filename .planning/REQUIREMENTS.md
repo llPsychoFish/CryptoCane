@@ -9,9 +9,9 @@ Requirements for the initial personal release. Each maps to exactly one roadmap 
 
 ### Data Pipeline
 
-- [ ] **DATA-01**: User can backfill historical 1h/4h/1d candles for the 8 launch coins (BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX) from Binance, Bybit and OKX
+- [x] **DATA-01**: User can backfill historical 1h/4h/1d candles for the 8 launch coins (BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX) from Binance, Bybit and OKX
 - [x] **DATA-02**: System never stores an unclosed candle; a single `upsert_closed` writer rejects any bar whose close time is in the future
-- [ ] **DATA-03**: User can re-run a backfill idempotently and get identical stored data with no duplicates
+- [x] **DATA-03**: User can re-run a backfill idempotently and get identical stored data with no duplicates
 - [ ] **DATA-04**: User can view a screener ranking the launch set and Phase 2 candidates by volume, spread and data completeness
 - [ ] **DATA-05**: System flags coins where candles disagree materially across exchanges
 - [ ] **DATA-06**: System records one frozen reference exchange per coin and uses it for signal generation
@@ -129,9 +129,9 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| DATA-01 | Phase 2 | Pending |
+| DATA-01 | Phase 2 | Complete |
 | DATA-02 | Phase 1 | Complete |
-| DATA-03 | Phase 2 | Pending |
+| DATA-03 | Phase 2 | Complete |
 | DATA-04 | Phase 2 | Pending |
 | DATA-05 | Phase 2 | Pending |
 | DATA-06 | Phase 2 | Pending |
