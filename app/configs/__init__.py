@@ -19,11 +19,18 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
-__all__ = ["ConfigError", "load_toml_model"]
+__all__ = [
+    "ConfigError",
+    "LoadedConfigs",
+    "config_fingerprint",
+    "load_required_configs",
+    "load_toml_model",
+]
 
 
 class ConfigError(Exception):
@@ -78,3 +85,62 @@ def load_toml_model[ModelT: BaseModel](path: Path, model: type[ModelT]) -> tuple
         raise ConfigError(f"{path}: {_format_validation_errors(exc)}") from exc
 
     return instance, hashlib.sha256(raw).hexdigest()[:12]
+
+
+# Imported last: each submodule re-imports ``ConfigError`` / ``load_toml_model``
+# from this package, so those names must already be bound before the imports run.
+from app.configs.reference import ReferenceMap, load_reference_map  # noqa: E402
+from app.configs.thresholds import Thresholds, load_thresholds  # noqa: E402
+from app.configs.universe import CoinUniverse, load_universe  # noqa: E402
+
+
+@dataclass(frozen=True)
+class LoadedConfigs:
+    """The three validated maps plus the content hash of each file."""
+
+    reference: ReferenceMap
+    universe: CoinUniverse
+    thresholds: Thresholds
+    reference_hash: str
+    universe_hash: str
+    thresholds_hash: str
+
+
+def load_required_configs(
+    reference_path: Path = Path("config/reference_exchanges.toml"),
+    universe_path: Path = Path("config/coin_universe.toml"),
+    thresholds_path: Path = Path("config/screening_thresholds.toml"),
+) -> LoadedConfigs:
+    """Load, validate and cross-check all committed config; fail fast on any error.
+
+    This is the single entry point the API, workers and CLI call so "the app
+    refuses to boot on a bad config" is one code path (D-06/D-13). Nothing is
+    cached here — a caller may cache the result for its process lifetime.
+
+    Raises :class:`ConfigError` if any file is missing/malformed, if a launch
+    coin lacks a reference entry, or an entry names a coin absent from the
+    universe.
+    """
+    reference, reference_hash = load_reference_map(reference_path)
+    universe, universe_hash = load_universe(universe_path)
+    thresholds, thresholds_hash = load_thresholds(thresholds_path)
+
+    reference.cross_validate(universe)
+
+    return LoadedConfigs(
+        reference=reference,
+        universe=universe,
+        thresholds=thresholds,
+        reference_hash=reference_hash,
+        universe_hash=universe_hash,
+        thresholds_hash=thresholds_hash,
+    )
+
+
+def config_fingerprint(loaded: LoadedConfigs) -> str:
+    """One-line banner of the three file hashes for the run log (D-06)."""
+    return (
+        f"reference={loaded.reference_hash} "
+        f"universe={loaded.universe_hash} "
+        f"thresholds={loaded.thresholds_hash}"
+    )

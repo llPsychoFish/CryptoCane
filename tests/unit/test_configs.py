@@ -12,7 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from app.configs import ConfigError
+from app.configs import (
+    ConfigError,
+    config_fingerprint,
+    load_required_configs,
+)
 from app.configs.reference import (
     ReferenceEntry,
     load_reference_map,
@@ -385,3 +389,59 @@ def test_negative_spread_cap_fails(tmp_path):
 def test_missing_thresholds_file_raises(tmp_path):
     with pytest.raises(ConfigError):
         load_thresholds(tmp_path / "nope.toml")
+
+
+# --- startup facade (load_required_configs + fingerprint) -----------------
+
+
+def _bundle_paths(
+    tmp_path: Path,
+    *,
+    reference_coins: dict[str, str] | None = None,
+    universe_coins: dict[str, str] | None = None,
+) -> dict[str, Path]:
+    return {
+        "reference_path": _ref(tmp_path, _reference_text(reference_coins)),
+        "universe_path": _uni(tmp_path, _universe_text(universe_coins)),
+        "thresholds_path": _thr(tmp_path, _thresholds_text()),
+    }
+
+
+def test_load_required_configs_returns_all_models_and_hashes(tmp_path):
+    loaded = load_required_configs(**_bundle_paths(tmp_path))
+    for digest in (loaded.reference_hash, loaded.universe_hash, loaded.thresholds_hash):
+        assert len(digest) == 12
+    assert set(loaded.reference.coins) >= {"BTC", "ETH"}
+
+
+def test_config_fingerprint_contains_all_three_hashes(tmp_path):
+    loaded = load_required_configs(**_bundle_paths(tmp_path))
+    fingerprint = config_fingerprint(loaded)
+    assert loaded.reference_hash in fingerprint
+    assert loaded.universe_hash in fingerprint
+    assert loaded.thresholds_hash in fingerprint
+    assert fingerprint.count("=") == 3
+
+
+def test_facade_rejects_missing_launch_coin(tmp_path):
+    weird = {c: _entry() for c in LAUNCH if c != "SOL"}
+    paths = _bundle_paths(tmp_path, reference_coins=weird)
+    with pytest.raises(ConfigError) as excinfo:
+        load_required_configs(**paths)
+    assert "SOL" in str(excinfo.value)
+
+
+def test_facade_rejects_unknown_reference_coin(tmp_path):
+    coins = {c: _entry() for c in LAUNCH}
+    coins["GHOST"] = _entry()
+    paths = _bundle_paths(tmp_path, reference_coins=coins)
+    with pytest.raises(ConfigError) as excinfo:
+        load_required_configs(**paths)
+    assert "GHOST" in str(excinfo.value)
+
+
+def test_facade_rejects_missing_reference_file(tmp_path):
+    paths = _bundle_paths(tmp_path)
+    paths["reference_path"] = tmp_path / "absent.toml"
+    with pytest.raises(ConfigError):
+        load_required_configs(**paths)
