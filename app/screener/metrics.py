@@ -37,7 +37,7 @@ _BPS_QUANTUM = Decimal("0.0001")
 _BPS_SCALE = Decimal("10000")
 
 # One parameter-bound aggregate: group by the natural candle key. ``:instrument``
-# is bound (never interpolated) and a NULL value disables the filter, so the same
+# is a bound parameter and a NULL value disables the filter, so the same
 # statement serves "all coins" and "one coin" without string building.
 COMPLETENESS_SQL = """
 SELECT exchange,
