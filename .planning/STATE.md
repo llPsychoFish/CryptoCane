@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 02
 current_phase_name: historical-ingest-screener-cross-exchange-validation
 status: executing
-stopped_at: Completed 02-01-PLAN.md (ccxt backfill tracer, 5 integration + 9 unit tests)
-last_updated: "2026-12-10T07:26:16.474Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-12-10T07:41:49.524Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 02 execution started
 progress:
   total_phases: 2
   completed_phases: 1
   total_plans: 10
-  completed_plans: 4
+  completed_plans: 5
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
-Plan: 2 of 7
+Plan: 3 of 7
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 02 execution started
 
-Progress: [████░░░░░░] 40%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
@@ -62,6 +62,7 @@ Progress: [████░░░░░░] 40%
 | Phase 01 P02 | 30 | 3 tasks | 12 files |
 | Phase 01 P03 | 18 | 3 tasks | 13 files |
 | Phase 02 P01 | 9 | 3 tasks | 9 files |
+| Phase 02 P02 | 5 | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -88,6 +89,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 01-03: secret scan matches credential values (literal assignment or DSN password), line-by-line so empty KEY= and ${...}/<...> placeholders do not false-positive.
 - [Phase 02] ccxt pin is `4.5.94` (uploaded 2026-11-23), not the newest release: a newly added package needs ≥14 days on PyPI. 4.5.95/4.5.96/4.5.97 are deliberately skipped; exact pin only, and the OKX `1Dutc` adapter behaviour D-07 depends on is unchanged in 4.5.x.
 - [Phase 02]: 02-01: ccxt pinned at 4.5.94 (14-day quarantine, human-approved); backfill writes per-row via upsert_closed with per-page txn + row fallback, forming-bar prefilter, page-cap/wall-clock abort.
+- [Phase ?]: Plan 02-02: committed config (reference map/universe/thresholds) loaded by one strict tomllib+pydantic loader returning a sha256[:12] content hash; extra=forbid + cross-file validators fail loudly (D-06/D-13)
 
 ### Pending Todos
 
@@ -143,6 +145,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-10T07:26:16.445Z
-Stopped at: Completed 02-01-PLAN.md (ccxt backfill tracer, 5 integration + 9 unit tests)
+Last session: 2026-12-10T07:41:49.505Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None
