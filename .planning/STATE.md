@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 02
 current_phase_name: historical-ingest-screener-cross-exchange-validation
 status: executing
-stopped_at: Completed 02-06-PLAN.md
-last_updated: "2026-12-14T11:05:53.000Z"
+stopped_at: Completed 02-07-PLAN.md
+last_updated: "2026-12-14T12:15:15.036Z"
 last_activity: 2026-12-14
-last_activity_desc: "Completed 02-06-PLAN.md (freeze + screener + TON retirement)"
+last_activity_desc: "Completed 02-07-PLAN.md (cross-exchange disagreement report + tripwires)"
 progress:
   total_phases: 2
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 10
-  completed_plans: 9
+  completed_plans: 10
 ---
 
 # Project State
@@ -29,10 +29,10 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 
 Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
 Plan: 7 of 7
-Status: Ready to execute 02-07 (comparison report + real-data tripwires)
-Last activity: 2026-12-14 — Completed 02-06 (reference map + thresholds frozen, TON retired)
+Status: All Phase 02 plans executed (7/7) — awaiting phase verification
+Last activity: 2026-12-14 — Completed 02-07 (cross-exchange disagreement report + real-data tripwires)
 
-Progress: [█████████░] 90%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [█████████░] 90%
 | Phase 02 P01 | 9 | 3 tasks | 9 files |
 | Phase 02 P02 | 5 | 3 tasks | 5 files |
 | Phase 02 P04 | 15 | 3 tasks | 8 files |
+| Phase 02 P07 | 45 | 4 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase 02] 02-06: admission is six rules, the sixth being `fresh<=3d` (module constant, not a `Thresholds` field, so the frozen fingerprint does not move). A failing launch coin is `watch`, a failing candidate is `rejected`; stored candles are never deleted.
 - [Phase 02] 02-06: TON retired from candidates after the first report recorded its measured rejection (1 venue, series ended 2026-06-30 after rename to GRAM, no readable spread); `history>=365d` passes at 566 days, so insufficient history is not the reason. TON instrument + 17,564 candles kept as evidence.
 - [Phase 02] 02-06: effective universe is 8 coins — admitted BTC/ETH/SOL/XRP/BNB; **watch (included but flagged)** DOGE/TRX/ADA; all four candidates rejected. Later phases must render `watch` as included-but-flagged, never hidden.
+- [Phase ?]: 02-07: calibration benchmark re-read from same selection as run (observed-vs-benchmark 1.00x proves counting paths agree); frozen config untouched
+- [Phase ?]: 02-07: calm-window test seeds 300 identical bars in cryptocane_test (deviation documented in 02-07-SUMMARY D3); real-window D-10b evidence is seeded test + rendered rate + tripwire table
 
 ### Pending Todos
 
@@ -157,6 +160,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-14T11:05:53.000Z
-Stopped at: Completed 02-06-PLAN.md
+Last session: 2026-12-14T12:15:15.017Z
+Stopped at: Completed 02-07-PLAN.md
 Resume file: None
