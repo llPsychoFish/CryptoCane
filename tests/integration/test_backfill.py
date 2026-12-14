@@ -578,3 +578,31 @@ async def test_backfill_full_replays_the_window(ingest_engine, app_conn: asyncpg
     assert adapter.requests[0] == int(since.timestamp() * 1000)
     assert sum(result.rows_written for result in results) == 0
     assert await app_conn.fetchval("SELECT count(*) FROM public.candles") == count_before
+
+
+async def test_fully_filtered_page_is_reported_and_exits_nonzero(
+    ingest_engine, app_conn: asyncpg.Connection
+):
+    """A page with no writable row must not end the pair silently.
+
+    Every returned bar is still forming, so the client-side filter drops the
+    whole page. The loop used to break here with ``rows_written=0`` and a zero
+    exit code, which reads as "history complete". The pair must carry a
+    ``stopped:`` note and the sweep must exit non-zero.
+    """
+    forming = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    rows = [_row(forming), _row(forming + timedelta(hours=1))]
+
+    result = await backfill_pair(
+        ingest_engine,
+        AllRowsAdapter(rows),
+        "BTC/USDT",
+        "1h",
+        forming - timedelta(hours=2),
+        forming + timedelta(hours=2),
+    )
+
+    assert result.rows_written == 0
+    assert await app_conn.fetchval("SELECT count(*) FROM public.candles") == 0
+    assert result.note is not None and result.note.startswith("stopped:")
+    assert backfill_exit_code([result]) == EXIT_OTHER_ERROR

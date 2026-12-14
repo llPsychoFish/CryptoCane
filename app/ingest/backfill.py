@@ -216,6 +216,7 @@ async def backfill_pair(
     rows_written = 0
     rows_rejected = 0
     pages = 0
+    stop_reason: str | None = None
 
     while cursor_ms < until_ms:
         if pages >= page_cap:
@@ -247,6 +248,14 @@ async def backfill_pair(
             row for row in page if row[0] + tf_ms <= now_ms and row[0] < until_ms
         ]
         if not rows:
+            # Ending the pair is normal only when the venue returned nothing. A
+            # page of bars that was entirely filtered means history is truncated
+            # here, so it is reported: a silent break reads as "history complete".
+            if page:
+                stop_reason = (
+                    f"stopped: page {pages} fully filtered "
+                    f"({len(page)} row(s) returned, none writable)"
+                )
             break
 
         params = [
@@ -293,6 +302,7 @@ async def backfill_pair(
         rows_rejected=rows_rejected,
         first_bar=first_bar,
         last_bar=last_bar,
+        note=stop_reason,
     )
 
 

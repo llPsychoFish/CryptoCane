@@ -238,13 +238,31 @@ def _print_backfill_results(results: list) -> None:
         )
 
 
+# Pair notes that mean the sweep is incomplete: a failed pair, or a pair that
+# stopped because a whole fetched page was filtered (truncated history).
+_INCOMPLETE_NOTE_PREFIXES = ("failed:", "stopped:")
+
+
 def backfill_exit_code(results: list) -> int:
-    """Non-zero when any pair failed after its retries (a partial sweep)."""
+    """Non-zero when any pair failed after its retries or stopped early."""
     return (
         EXIT_OTHER_ERROR
-        if any((result.note or "").startswith("failed:") for result in results)
+        if any(
+            (result.note or "").startswith(_INCOMPLETE_NOTE_PREFIXES)
+            for result in results
+        )
         else EXIT_OK
     )
+
+
+def screen_exit_code(measured_coins: int) -> int:
+    """0 only when at least one coin got a measurement from a live venue.
+
+    ``screen`` is meaningless when every venue failed: the report would rank
+    zeros and label healthy coins as failing. That is a data failure, not a
+    clean run, so it exits non-zero and writes no report.
+    """
+    return EXIT_OK if measured_coins else EXIT_OTHER_ERROR
 
 
 def _calm_exit_code(gate_results) -> int:
@@ -360,6 +378,13 @@ async def _backfill(args: argparse.Namespace) -> int:
     if failed:
         print(f"backfill: {len(failed)} pair(s) FAILED after retries:")
         for result in failed:
+            print(f"  - {result.exchange} {result.instrument} {result.timeframe}: {result.note}")
+    stopped = [result for result in results if (result.note or "").startswith("stopped:")]
+    if stopped:
+        print(
+            f"backfill: {len(stopped)} pair(s) STOPPED early — history may be incomplete:"
+        )
+        for result in stopped:
             print(f"  - {result.exchange} {result.instrument} {result.timeframe}: {result.note}")
     return backfill_exit_code(results)
 
@@ -893,6 +918,7 @@ async def _screen(args: argparse.Namespace) -> int:
 
     engine = app_engine()
     adapters = {}
+    measured_coins = 0
     try:
         window_end = await _newest_daily_open(engine)
         completeness = await load_completeness(engine)
@@ -926,6 +952,8 @@ async def _screen(args: argparse.Namespace) -> int:
             measured = await measure_coin(
                 engine, coin, adapters, spread_samples=args.spread_samples
             )
+            if measured:
+                measured_coins += 1
 
             if committed is not None:
                 reference = committed.exchange
@@ -1013,6 +1041,13 @@ async def _screen(args: argparse.Namespace) -> int:
                     close()
                 except Exception:  # noqa: BLE001 - best-effort teardown
                     pass
+
+    if screen_exit_code(measured_coins) != EXIT_OK:
+        print(
+            "screen: every venue failed to return data for every coin; no report "
+            "written (a table of zeros would be a false result)"
+        )
+        return EXIT_OTHER_ERROR
 
     generated_at = datetime.now(UTC).date()
     text_report = render_screener_report(

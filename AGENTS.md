@@ -103,7 +103,7 @@ A personal crypto analytics and signals platform. It pulls historical and live m
 
 - `create_async_engine("postgresql+asyncpg://…")` + `async_sessionmaker` is the documented current pattern.
 - `alembic init -t async alembic` generates an async `env.py` using `async_engine_from_config` + `connection.run_sync(...)`.
-- **Hot path exception:** for bulk historical backfill (hundreds of thousands of candles), skip the ORM and use `asyncpg.copy_records_to_table` — it is 10–50× faster than row inserts. ORM is for queries and small writes.
+- **Candle writes go through `upsert_closed` only.** Do not use `asyncpg.copy_records_to_table`, `COPY`, a staging table or any bulk insert for `public.candles`: the ingest role holds no table DML, and the guard must see every row. Backfill writes one row per `SELECT public.upsert_closed(...)`, even though it is slower than row inserts.
 - **psycopg 3.3.9** is a fine alternative and supports sync + async, but asyncpg is faster for this read-heavy workload. Don't use psycopg2 (sync-only, legacy).
 - **Schema note:** candles table keyed on `(exchange, symbol, timeframe, open_time)` with a unique constraint — that's what makes idempotent upserts and gap detection cheap.
 
