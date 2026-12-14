@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 02
 current_phase_name: historical-ingest-screener-cross-exchange-validation
 status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-12-10T12:00:18.229Z"
-last_activity: 2026-12-10
-last_activity_desc: Phase 02 execution started
+stopped_at: Completed 02-06-PLAN.md
+last_updated: "2026-12-14T11:05:53.000Z"
+last_activity: 2026-12-14
+last_activity_desc: "Completed 02-06-PLAN.md (freeze + screener + TON retirement)"
 progress:
   total_phases: 2
   completed_phases: 1
   total_plans: 10
-  completed_plans: 7
+  completed_plans: 9
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-05)
 ## Current Position
 
 Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
-Plan: 5 of 7
-Status: Ready to execute
-Last activity: 2026-12-10 — Phase 02 execution started
+Plan: 7 of 7
+Status: Ready to execute 02-07 (comparison report + real-data tripwires)
+Last activity: 2026-12-14 — Completed 02-06 (reference map + thresholds frozen, TON retired)
 
-Progress: [██████░░░░] 60%
+Progress: [█████████░] 90%
 
 ## Performance Metrics
 
@@ -94,8 +94,14 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 02-04: completeness_from_bounds takes keyword-only exchange/instrument so Completeness can be populated from the DB reader
 - [Phase ?]: 02-04: classify_prices uses a unique-max pairwise conflict rule (the research E9 minority formula returned ambiguous for a real odd-one-out)
 - [Phase ?]: 02-04: RuleResult.narrow_miss is a computed property; select_reference accepts dict or ReferenceEntry and returns None when no venue clears 99%
+- [Phase 02] 02-06: reference map and thresholds frozen from the 02-05 proposal (floor 809,257,563.72, cap 2.07, tolerances 20.64/20.96/25.39/34.60 at 1h) over `volume_window_end` 2026-12-09T00:00:00+00:00; no recalibration.
+- [Phase 02] 02-06: admission is six rules, the sixth being `fresh<=3d` (module constant, not a `Thresholds` field, so the frozen fingerprint does not move). A failing launch coin is `watch`, a failing candidate is `rejected`; stored candles are never deleted.
+- [Phase 02] 02-06: TON retired from candidates after the first report recorded its measured rejection (1 venue, series ended 2026-06-30 after rename to GRAM, no readable spread); `history>=365d` passes at 566 days, so insufficient history is not the reason. TON instrument + 17,564 candles kept as evidence.
+- [Phase 02] 02-06: effective universe is 8 coins — admitted BTC/ETH/SOL/XRP/BNB; **watch (included but flagged)** DOGE/TRX/ADA; all four candidates rejected. Later phases must render `watch` as included-but-flagged, never hidden.
 
 ### Pending Todos
+
+- [ ] After the Phase 5 backtester: revisit **ADA** — widest spread of the launch set (8.1 bps) and lowest launch volume; LINK beat it on both but was rejected by the volume floor. Keep ADA on `watch` until its backtest result exists. Re-check DOGE too (spread misses the 2.07 cap by ~2% and moves inside the noise band).
 
 - [x] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — done 2026-12-05, see Verification Log.
 - [ ] Repeat the connectivity smoke test from the chosen VPS region on day one, before building anything there — run `python3 scripts/connectivity_test.py` and compare against the local table above.
@@ -139,6 +145,8 @@ Findings:
 
 **Phase 1 money-storage note:** `ccxt` returns OHLCV prices as floats. Convert at the ingestion boundary with `Decimal(str(x))` — never `Decimal(x)`, which bakes the float's rounding error into the Decimal. Prefer storing the exchange's original text where the API/library exposes it. Floats stay acceptable inside indicator math; `Decimal` (or integer-scaled) applies to prices, fees and P&L.
 
+**Phase 2 config freeze — 2026-12-14.** `config/reference_exchanges.toml`, `config/screening_thresholds.toml` and `config/coin_universe.toml` committed. Reference map measured over `volume_window_end` 2026-12-09T00:00:00+00:00 (12 entries; binance 11/12, LINK bybit; TON unmeasurable and unlisted). Thresholds copied from the 02-05 proposal, not recalibrated. Fingerprint `reference=8d841259f18f universe=3fffb7ccbe9e thresholds=5f791921b9fc`. First screener report recorded TON as rejected before TON was removed; the committed universe is 12 coins (8 launch + 4 candidates). Full suite: 244 passed. `config/` stays byte-identical after a screen run.
+
 ## Deferred Items
 
 Items acknowledged and carried forward from previous milestone close:
@@ -149,6 +157,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-10T12:00:18.195Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-12-14T11:05:53.000Z
+Stopped at: Completed 02-06-PLAN.md
 Resume file: None

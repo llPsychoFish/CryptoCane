@@ -135,6 +135,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. Re-running the same window on the same data inserts no duplicate signals (uniqueness guard), and the report renders "why it fired" for any selected row.
   5. Strategies are handed only a `BarView` and never a database session, so the identical strategy code can run against backtest and live data — enforced by a test or import check.
   6. A newly emitted buy/sell signal produces exactly one Telegram message, and a repeat signal inside the cooldown produces none (dedupe/cooldown shared with Phase 3 health alerts).
+  7. Coin status is carried into every signal, dashboard page and report: a launch coin on `watch` (block 02 left DOGE, TRX and ADA on watch) is shown as **included but flagged**, never hidden, filtered out or treated as rejected. Only `rejected` candidates (all four of them in block 02) are absent from the live universe.
 
 **Artifact**: `signals report` CLI output showing signals with indicator values and rule traces for one coin/timeframe.
 **Research**: light — indicators and simple rules are well-trodden; the only real work is hand-verifying values.
