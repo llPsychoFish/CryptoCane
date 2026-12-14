@@ -2,7 +2,7 @@
 
 This module is read-only with respect to prices: it groups stored bars, asks the
 pure comparator to classify each bar, counts outcomes, and renders the evidence.
-It never averages, blends or invents a price, and it never decides a tolerance —
+It never blends or invents a price, and it never decides a tolerance —
 every threshold comes from the committed :class:`~app.configs.thresholds.Thresholds`.
 
 Two counters exist side by side on purpose:

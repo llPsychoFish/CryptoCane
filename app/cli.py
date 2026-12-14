@@ -10,6 +10,7 @@ Subcommands each use the least-privilege DSN for their job:
     calibrate         app role  (APP_DATABASE_URL)     SELECT + live order books; reports/ only
     select-references app role  (APP_DATABASE_URL)     SELECT + live reads; prints only
     screen            app role  (APP_DATABASE_URL)     SELECT + live reads; reports/ only
+    compare           app role  (APP_DATABASE_URL)     SELECT; reports/ only
     seed              owner role (DATABASE_URL)         idempotent reference data
 
 `try-write-unclosed` drives the real database guard end-to-end and encodes the
@@ -32,6 +33,9 @@ Usage:
                                         [--spread-samples N]
     python -m app.cli screen [--no-write] [--reports-dir DIR] [--spread-samples N]
                              [--coins ...]
+    python -m app.cli compare [--coins ...] [--timeframes ...] [--since ISO-8601]
+                              [--until ISO-8601] [--no-write] [--reports-dir DIR]
+                              [--max-details N] [--top N]
     python -m app.cli seed
 """
 
@@ -383,45 +387,67 @@ async def _newest_daily_open(engine) -> datetime:
     return value
 
 
-async def _pairwise_samples(engine) -> dict[str, dict[str, list[float]]]:
+async def _pairwise_samples(
+    engine,
+    *,
+    instruments: list[str] | None = None,
+    timeframes: tuple[str, ...] | list[str] | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> dict[str, dict[str, list[float]]]:
     """Every pairwise venue ``bps_diff`` per timeframe/field, from stored rows.
 
     Reference-independent on purpose: all venue pairs are compared, so the
     tolerances can be frozen before the reference map is chosen (D-09). ``align``
     stores prices as ``(open, high, low, close)``; that order is the field index.
+
+    ``instruments``/``timeframes``/``since``/``until`` narrow the sample to the
+    selection a ``compare`` run covers so the calibration benchmark is computed
+    over the same rows; ``calibrate`` passes none and gets the whole history.
     """
     from app.compare.align import align_rows
     from app.compare.tolerances import bps_diff
 
     venues = ("binance", "bybit", "okx")
     fields = ("open", "high", "low", "close")
+    selected_timeframes = tuple(timeframes) if timeframes else ("1h", "4h", "1d")
     pairwise: dict[str, dict[str, list[float]]] = {
-        timeframe: {field: [] for field in fields} for timeframe in ("1h", "4h", "1d")
+        timeframe: {field: [] for field in fields} for timeframe in selected_timeframes
     }
     async with engine.connect() as conn:
-        instruments = [
-            row[0]
-            for row in (
-                await conn.execute(
-                    text("SELECT DISTINCT instrument FROM public.candles ORDER BY instrument")
-                )
-            ).all()
-        ]
-        for instrument in instruments:
-            for timeframe in ("1h", "4h", "1d"):
-                rows = (
+        if instruments is None:
+            instruments = [
+                row[0]
+                for row in (
                     await conn.execute(
                         text(
-                            """
-                            SELECT exchange, instrument, timeframe, open_time,
-                                   open, high, low, close
-                            FROM public.candles
-                            WHERE instrument = :instrument AND timeframe = :timeframe
-                            ORDER BY open_time
-                            """
-                        ),
-                        {"instrument": instrument, "timeframe": timeframe},
+                            "SELECT DISTINCT instrument FROM public.candles "
+                            "ORDER BY instrument"
+                        )
                     )
+                ).all()
+            ]
+        for instrument in instruments:
+            for timeframe in selected_timeframes:
+                sql = [
+                    "SELECT exchange, instrument, timeframe, open_time,",
+                    "       open, high, low, close",
+                    "FROM public.candles",
+                    "WHERE instrument = :instrument AND timeframe = :timeframe",
+                ]
+                params: dict[str, object] = {
+                    "instrument": instrument,
+                    "timeframe": timeframe,
+                }
+                if since is not None:
+                    sql.append("AND open_time >= :since")
+                    params["since"] = since
+                if until is not None:
+                    sql.append("AND open_time < :until")
+                    params["until"] = until
+                sql.append("ORDER BY open_time")
+                rows = (
+                    await conn.execute(text("\n".join(sql)), params)
                 ).all()
                 if not rows:
                     continue
@@ -1016,6 +1042,145 @@ async def _screen(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _compare(args: argparse.Namespace) -> int:
+    """Compare every selected coin/timeframe against its committed reference.
+
+    Reads stored rows and the committed config, prints the stamped report and
+    (unless ``--no-write``) writes one dated file through the shared
+    never-overwrite writer. The calibration benchmark is re-read from the same
+    rows and window, never hard-coded.
+    """
+    from app.compare.report import (
+        calibration_exceedance,
+        load_comparison_rows,
+        october_binance_check,
+        render_disagreement_report,
+        summarize_comparisons,
+    )
+    from app.configs import ConfigError, config_fingerprint, load_required_configs
+    from app.domain import timeframe_to_timedelta
+    from app.screener.report import write_report
+
+    try:
+        loaded = load_required_configs()
+    except ConfigError as exc:
+        print(f"compare: {exc}")
+        return EXIT_OTHER_ERROR
+
+    thresholds = loaded.thresholds
+    fingerprint = config_fingerprint(loaded)
+
+    try:
+        since = _parse_iso_utc(args.since) if args.since else None
+        until = _parse_iso_utc(args.until) if args.until else None
+        timeframes = (
+            tuple(_split_csv(args.timeframes)) if args.timeframes else ("1h", "4h", "1d")
+        )
+        for timeframe in timeframes:
+            timeframe_to_timedelta(timeframe)
+        if since is not None and until is not None and since >= until:
+            raise ValueError(
+                f"--since ({since.isoformat()}) must be before --until ({until.isoformat()})"
+            )
+    except ValueError as exc:
+        print(f"compare: {exc}")
+        return EXIT_OTHER_ERROR
+
+    coins = _split_csv(args.coins) if args.coins else sorted(loaded.reference.coins)
+    venues = ("binance", "bybit", "okx")
+    october_start = datetime(2026, 10, 1, tzinfo=UTC)
+    october_end = datetime(2026, 11, 1, tzinfo=UTC)
+
+    summaries = []
+    findings = []
+    october_rows = []
+    instruments: list[str] = []
+    skipped: list[str] = []
+
+    engine = app_engine()
+    try:
+        for coin in coins:
+            entry = loaded.reference.coins.get(coin)
+            if entry is None:
+                skipped.append(f"{coin}: no committed reference (skipped, not guessed)")
+                continue
+            instrument = f"{coin}/USDT"
+            instruments.append(instrument)
+            for timeframe in timeframes:
+                rows = await load_comparison_rows(
+                    engine, instrument, timeframe, since, until
+                )
+                if not rows:
+                    skipped.append(f"{coin} {timeframe}: no stored bars in the window")
+                    continue
+                item_summaries, item_findings = summarize_comparisons(
+                    rows,
+                    entry.exchange,
+                    venues,
+                    thresholds.tolerances[timeframe],
+                )
+                summaries.extend(item_summaries)
+                findings.extend(item_findings)
+                october_rows.extend(
+                    row
+                    for row in rows
+                    if october_start <= row.open_time < october_end
+                )
+        pairwise = await _pairwise_samples(
+            engine,
+            instruments=instruments,
+            timeframes=timeframes,
+            since=since,
+            until=until,
+        )
+    except Exception as exc:  # noqa: BLE001 - DB error -> exit 2
+        print(f"compare: failed to read stored data: {exc!r}")
+        return EXIT_OTHER_ERROR
+    finally:
+        await engine.dispose()
+
+    calibration = calibration_exceedance(pairwise, thresholds)
+    october = october_binance_check(
+        october_rows,
+        findings,
+        venues,
+        thresholds.tolerances,
+        october_start,
+        october_end,
+    )
+
+    generated_at = datetime.now(UTC).date()
+    text_report = render_disagreement_report(
+        generated_at=generated_at,
+        git_sha=_git_sha(),
+        fingerprint=fingerprint,
+        calibration_date=thresholds.calibrated_at,
+        reference_hash=loaded.reference_hash,
+        thresholds_hash=loaded.thresholds_hash,
+        summaries=summaries,
+        findings=findings,
+        calibration=calibration,
+        october=october,
+        max_details=args.max_details,
+        top=args.top,
+    )
+    print(text_report)
+
+    for note in skipped:
+        print(f"\ncompare: skipped — {note}")
+
+    if args.no_write:
+        print("\ncompare: --no-write given; no report file written")
+    else:
+        path = write_report(
+            Path(args.reports_dir),
+            f"disagreement-{generated_at.isoformat()}",
+            text_report,
+        )
+        print(f"\ncompare: wrote {path}")
+    return EXIT_OK
+
+
 async def _seed() -> int:
     engine = owner_engine()
     try:
@@ -1152,6 +1317,42 @@ def main(argv: list[str] | None = None) -> int:
         "--coins", help="comma list of universe coins (default: every universe coin)"
     )
 
+    compare_parser = sub.add_parser(
+        "compare",
+        help="compare each venue against the committed reference and write a "
+        "dated disagreement report (never edits config/)",
+    )
+    compare_parser.add_argument(
+        "--coins", help="comma list of coins with a committed reference (default: all)"
+    )
+    compare_parser.add_argument(
+        "--timeframes", help="comma list of 1h,4h,1d (default: 1h,4h,1d)"
+    )
+    compare_parser.add_argument(
+        "--since", help="ISO-8601 UTC inclusive start (default: stored history)"
+    )
+    compare_parser.add_argument(
+        "--until", help="ISO-8601 UTC exclusive end (default: stored history)"
+    )
+    compare_parser.add_argument(
+        "--no-write", action="store_true", help="print only; write no report file"
+    )
+    compare_parser.add_argument(
+        "--reports-dir", default="reports", help="directory for the dated report"
+    )
+    compare_parser.add_argument(
+        "--max-details",
+        type=int,
+        default=100,
+        help="maximum named-suspect detail lines (default: 100)",
+    )
+    compare_parser.add_argument(
+        "--top",
+        type=int,
+        default=10,
+        help="top flagged bars and days to list (default: 10)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -1168,6 +1369,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_select_references(args))
     if args.command == "screen":
         return asyncio.run(_screen(args))
+    if args.command == "compare":
+        return asyncio.run(_compare(args))
     if args.command == "seed":
         return asyncio.run(_seed())
 
