@@ -4,6 +4,13 @@
 ``public.candles`` + ``public.upsert_closed`` exist; otherwise 503
 ``{"db":"down"}``. It shares :func:`app.healthcheck.probe` with the container
 healthcheck so the two cannot disagree (D-09, T-01-09).
+
+Boot refusal (D-06): the committed Phase 2 config is a **hard** requirement. The
+lifespan calls :func:`validate_startup_config`, which propagates ``ConfigError``
+so a process with a missing or cross-invalid map never starts serving. This is
+deliberately inside the lifespan, never at import or factory time, so
+``pytest -m "not db"`` can still import and construct the app with no config and
+no DSN (``create_app(validate_config=False)``).
 """
 from __future__ import annotations
 
@@ -18,7 +25,22 @@ from app.db import app_engine
 from app.healthcheck import probe
 
 
-def create_app(engine: AsyncEngine | None = None) -> FastAPI:
+def validate_startup_config() -> str:
+    """Load the committed config and return its fingerprint, or raise ``ConfigError``.
+
+    Used by both the API lifespan and the ingest worker so "the app refuses to
+    boot on a bad config" is one code path. ``ConfigError`` is intentionally not
+    caught here: the caller decides how to report it, the process never boots.
+    """
+    from app.configs import config_fingerprint, load_required_configs
+
+    loaded = load_required_configs()
+    return config_fingerprint(loaded)
+
+
+def create_app(
+    engine: AsyncEngine | None = None, validate_config: bool = True
+) -> FastAPI:
     """Build the FastAPI app.
 
     ``engine`` is injectable so tests can point the probe at a dead port or a
@@ -29,6 +51,9 @@ def create_app(engine: AsyncEngine | None = None) -> FastAPI:
     imports this module at collection time without ``APP_DATABASE_URL`` (WR-01).
     An engine this factory creates is disposed on shutdown; an injected engine is
     owned by the caller and left untouched.
+
+    ``validate_config=False`` skips the boot-time config check, for tests and for
+    constructing an app object with no committed config present.
     """
     owns_engine = engine is None
     state: dict[str, AsyncEngine | None] = {"engine": engine}
@@ -40,6 +65,8 @@ def create_app(engine: AsyncEngine | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+        if validate_config:
+            print(f"config: {validate_startup_config()}")
         try:
             yield
         finally:

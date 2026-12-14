@@ -1,0 +1,49 @@
+# CryptoCane frozen screening thresholds (D-09, D-11).
+#
+# These are the plan 02-05 proposal (reports/thresholds-proposal-2026-12-10.md)
+# copied verbatim and frozen here. They are NOT re-derived: re-calibrating in the
+# same burst that decides DOGE would fit the threshold to the answer, and the
+# DOGE spread moved 2.1028 -> 2.1073 between two samplings minutes apart, which
+# proves the cap is noisy.
+#
+# volume_window_end is recorded in config/reference_exchanges.toml: the 30-day
+# quote-volume sums and the launch-volume quartiles below all end at
+# 2026-12-09T00:00:00+00:00 (the UTC open time of the newest stored daily bar).
+#
+# Provenance (from the 02-05 proposal):
+#   calibrated_at         2026-12-10
+#   git_sha               e66b9cc
+#   volume_floor_usdt     p25 of the 8 launch coins' 30-day USDT quote volume
+#   spread_cap_bps        p75 of the 8 launch coins' median order-book spread
+#   tolerances            per-field percentiles of all pairwise venue differences
+#                         close/open = p99.9, high/low = p99.5 x 1.5, floored at
+#                         5 bps with high/low no tighter than close
+#
+# Changing any value here invalidates every screener/backtest result computed
+# under the previous values; that is why this is a reviewed human commit and no
+# command ever writes this file.
+
+calibrated_at = "2026-12-10"
+git_sha = "e66b9cc"
+completeness_min_pct = "99"
+history_min_days = 365
+volume_floor_usdt = "809257563.72"
+spread_cap_bps = "2.07"
+
+[tolerances."1h"]
+close = "20.64"
+open = "20.96"
+high = "25.39"
+low = "34.60"
+
+[tolerances."4h"]
+close = "20.40"
+open = "20.63"
+high = "31.57"
+low = "47.37"
+
+[tolerances."1d"]
+close = "23.61"
+open = "23.11"
+high = "47.47"
+low = "94.86"

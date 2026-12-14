@@ -167,6 +167,7 @@ def _metrics(
     completeness: str = "99.50",
     volume: str = "5000000",
     spread: str | None = "2.0",
+    stale: int | None = 0,
 ) -> CoinMetrics:
     return CoinMetrics(
         coin=coin,
@@ -175,6 +176,7 @@ def _metrics(
         completeness_pct=Decimal(completeness),
         quote_volume_30d=Decimal(volume),
         spread_bps=None if spread is None else Decimal(spread),
+        stale_days=stale,
     )
 
 
@@ -182,7 +184,7 @@ def _rule(results, name):
     return next(rule for rule in results if rule.name == name)
 
 
-def test_five_rule_names_in_fixed_order():
+def test_six_rule_names_in_fixed_order():
     names = [rule.name for rule in evaluate(_metrics(), _thresholds())]
     assert names == [
         "history>=365d",
@@ -190,6 +192,7 @@ def test_five_rule_names_in_fixed_order():
         "listed>=2of3",
         "volume>=floor",
         "spread<=cap",
+        "fresh<=3d",
     ]
 
 
@@ -231,6 +234,27 @@ def test_none_spread_fails_as_unknown_not_pass():
     assert rule.narrow_miss is False
 
 
+def test_staleness_boundary_3_days_passes_4_fails():
+    at = _rule(evaluate(_metrics(stale=3), _thresholds()), "fresh<=3d")
+    over = _rule(evaluate(_metrics(stale=4), _thresholds()), "fresh<=3d")
+    assert at.passed and at.limit == 3 and at.unit == "days"
+    assert not over.passed
+    assert over.narrow_miss is False  # 4 vs 3 is a 33% miss -> wide
+
+
+def test_staleness_none_fails_as_unknown_not_pass():
+    """No reference venue or no daily bar is dead, never fresh."""
+    rule = _rule(evaluate(_metrics(stale=None), _thresholds()), "fresh<=3d")
+    assert rule.passed is False
+    assert rule.actual is None
+
+
+def test_fresh_bound_is_not_a_calibrated_threshold():
+    """The 3-day bound lives in the module, so no config fingerprint moves."""
+    assert "fresh" not in Thresholds.model_fields
+    assert "staleness" not in Thresholds.model_fields
+
+
 def test_all_rules_pass_is_admitted():
     result = admission(_metrics(), _thresholds())
     assert result.status == "admitted"
@@ -243,10 +267,19 @@ def test_failing_candidate_is_rejected_with_failing_rule():
     assert [rule.name for rule in result.failing] == ["history>=365d"]
 
 
-def test_failing_launch_coin_is_flagged_not_dropped():
+def test_failing_launch_coin_is_watch_not_dropped():
     result = admission(_metrics(coin="BTC", history=100), _thresholds(), role="launch")
-    assert result.status == "flagged-for-human"
+    assert result.status == "watch"
     assert result.failing
+
+
+def test_dead_market_launch_coin_is_watch():
+    """A launch coin whose reference venue stopped printing daily bars."""
+    result = admission(
+        _metrics(coin="ADA", stale=162), _thresholds(), role="launch"
+    )
+    assert result.status == "watch"
+    assert [rule.name for rule in result.failing] == ["fresh<=3d"]
 
 
 def test_narrow_vs_wide_miss_distinguished():

@@ -1,0 +1,117 @@
+# CryptoCane frozen reference map (D-05, D-06).
+#
+# One reference exchange per coin, chosen by measured data and committed by hand:
+# completeness >= 99% across 1h/4h/1d, then highest 30-day USDT quote volume,
+# then lowest median order-book spread, then the documented binance/bybit/okx
+# order. Every entry below is copied from `python -m app.cli select-references`
+# output (frozen_at 2026-12-14, spread_samples 3) — nothing is typed from memory.
+#
+# volume_window_end = 2026-12-09T00:00:00+00:00
+#   The UTC open time of the newest stored daily bar; the 30-day quote-volume
+#   sums end here. A moving 30-day window can flip a near-tie, so this cutoff is
+#   recorded to make every volume figure reproducible.
+#
+# TON has no entry on purpose: it is stored on Binance only and returned no
+# readable order book, so no reference can be measured for it. A missing coin is
+# reported in a note, never invented with a placeholder row.
+#
+# A deliberate human override of the volume-rule winner would need both
+# `override_reason` and `volume_rule_exchange`; no override is in force here.
+
+frozen_at = "2026-12-14"
+
+[coins.ADA]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "568268048.42"
+completeness_pct = "100.00"
+spread_snapshot_bps = "8.0873"
+volume_rule_exchange = "binance"
+
+[coins.AVAX]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "358155089.92"
+completeness_pct = "100.00"
+spread_snapshot_bps = "1.7512"
+volume_rule_exchange = "binance"
+
+[coins.BNB]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "2694820172.88"
+completeness_pct = "100.00"
+spread_snapshot_bps = "0.2244"
+volume_rule_exchange = "binance"
+
+[coins.BTC]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "59019596934.92"
+completeness_pct = "100.00"
+spread_snapshot_bps = "0.0021"
+volume_rule_exchange = "binance"
+
+[coins.DOGE]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "1083110613.67"
+completeness_pct = "100.00"
+spread_snapshot_bps = "2.1095"
+volume_rule_exchange = "binance"
+
+[coins.ETH]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "22569797590.35"
+completeness_pct = "100.00"
+spread_snapshot_bps = "0.0686"
+volume_rule_exchange = "binance"
+
+[coins.LINK]
+exchange = "bybit"
+frozen_date = "2026-12-14"
+quote_volume_30d = "573767760.37"
+completeness_pct = "100.00"
+spread_snapshot_bps = "1.3905"
+volume_rule_exchange = "bybit"
+
+[coins.LTC]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "558218693.98"
+completeness_pct = "100.00"
+spread_snapshot_bps = "2.5566"
+volume_rule_exchange = "binance"
+
+[coins.SOL]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "7491806847.60"
+completeness_pct = "100.00"
+spread_snapshot_bps = "1.7438"
+volume_rule_exchange = "binance"
+
+[coins.SUI]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "725665579.28"
+completeness_pct = "100.00"
+spread_snapshot_bps = "1.7339"
+volume_rule_exchange = "binance"
+
+[coins.TRX]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "822916671.05"
+completeness_pct = "100.00"
+spread_snapshot_bps = "3.6017"
+volume_rule_exchange = "binance"
+
+[coins.XRP]
+exchange = "binance"
+frozen_date = "2026-12-14"
+quote_volume_30d = "3797304105.10"
+completeness_pct = "100.00"
+spread_snapshot_bps = "1.2868"
+volume_rule_exchange = "binance"

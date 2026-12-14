@@ -1,0 +1,53 @@
+# CryptoCane coin universe (D-04, D-13).
+#
+# The 8 launch coins were seeded in Phase 1 and are the screener's baseline.
+# The candidates are being evaluated for admission; a candidate that fails an
+# admission rule is rejected, a launch coin that fails is marked `watch` and
+# kept (the volume floor and spread cap are the launch set's own p25/p75, so
+# two of the eight always fail each).
+#
+# This file is committed by hand and is never written by a command. Changing it
+# changes what the screener ranks, so the change belongs in a reviewed commit.
+#
+# 2026-12-14: TON is still listed here as a candidate for exactly one screener
+# cycle so the first dated report records its measured rejection. It is removed
+# by plan 02-06 task 4, after that report exists.
+
+[coins.BTC]
+role = "launch"
+
+[coins.ETH]
+role = "launch"
+
+[coins.SOL]
+role = "launch"
+
+[coins.XRP]
+role = "launch"
+
+[coins.BNB]
+role = "launch"
+
+[coins.DOGE]
+role = "launch"
+
+[coins.ADA]
+role = "launch"
+
+[coins.TRX]
+role = "launch"
+
+[coins.LINK]
+role = "candidate"
+
+[coins.LTC]
+role = "candidate"
+
+[coins.AVAX]
+role = "candidate"
+
+[coins.SUI]
+role = "candidate"
+
+[coins.TON]
+role = "candidate"

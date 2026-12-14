@@ -8,12 +8,18 @@ Subcommands each use the least-privilege DSN for their job:
     try-write-unclosed ingest role (INGEST_DATABASE_URL) deliberate guard rejection
     backfill          ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
     calibrate         app role  (APP_DATABASE_URL)     SELECT + live order books; reports/ only
+    select-references app role  (APP_DATABASE_URL)     SELECT + live reads; prints only
+    screen            app role  (APP_DATABASE_URL)     SELECT + live reads; reports/ only
     seed              owner role (DATABASE_URL)         idempotent reference data
 
 `try-write-unclosed` drives the real database guard end-to-end and encodes the
 exit contract (RESEARCH Open Question #1): a 23514 rejection exits 3, an
 unexpected insert success (guard broken) exits 1, any other error exits 2, and
 `--expect-reject` inverts only the rejection case to 0 for CI.
+
+`select-references` and `screen` never write `config/*.toml`: the first prints a
+proposal for a human to commit, the second prints and writes a dated report.
+A `ConfigError` is printed and exits 2 without a traceback.
 
 Usage:
     python -m app.cli inspect
@@ -22,6 +28,10 @@ Usage:
     python -m app.cli backfill [--coins ...] [--exchanges ...] [--timeframes ...]
                                [--since ISO-8601] [--until ISO-8601] [--checksum-only]
     python -m app.cli calibrate [--spread-samples N] [--write|--no-write]
+    python -m app.cli select-references [--coins ...] [--frozen-date YYYY-MM-DD]
+                                        [--spread-samples N]
+    python -m app.cli screen [--no-write] [--reports-dir DIR] [--spread-samples N]
+                             [--coins ...]
     python -m app.cli seed
 """
 
@@ -30,7 +40,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import statistics
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -698,6 +708,314 @@ async def _calibrate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _select_references(args: argparse.Namespace) -> int:
+    """Propose one reference venue per coin from measured data; write nothing."""
+    from app.configs import ConfigError
+    from app.configs.universe import load_universe
+    from app.ingest.adapters import get_adapter
+    from app.screener.select import (
+        build_reference_entries,
+        concentration_report,
+        measure_coin,
+    )
+    from app.screener.tables import format_table
+
+    universe_path = Path("config/coin_universe.toml")
+    try:
+        universe, _ = load_universe(universe_path)
+    except ConfigError as exc:
+        print(f"select-references: {exc}")
+        return EXIT_OTHER_ERROR
+
+    coins = _split_csv(args.coins) if args.coins else sorted(universe.coins)
+    unknown = sorted(set(coins) - set(universe.coins))
+    if unknown:
+        print(f"select-references: coin(s) not in the universe: {unknown}")
+        return EXIT_OTHER_ERROR
+
+    frozen_date = datetime.now(UTC).date()
+    if args.frozen_date:
+        try:
+            frozen_date = date.fromisoformat(args.frozen_date)
+        except ValueError:
+            print(
+                f"select-references: --frozen-date {args.frozen_date!r} is not YYYY-MM-DD"
+            )
+            return EXIT_OTHER_ERROR
+
+    adapters = {}
+    try:
+        for venue in ("binance", "bybit", "okx"):
+            try:
+                adapters[venue] = get_adapter(venue)
+            except Exception as exc:  # noqa: BLE001 - one dead venue is a finding
+                print(f"select-references: {venue} client unavailable: {exc!r}")
+        if not adapters:
+            print("select-references: no exchange client could be built")
+            return EXIT_OTHER_ERROR
+
+        engine = app_engine()
+        try:
+            measured = {}
+            for coin in coins:
+                measured[coin] = await measure_coin(
+                    engine, coin, adapters, spread_samples=args.spread_samples
+                )
+        finally:
+            await engine.dispose()
+            for adapter in adapters.values():
+                close = getattr(getattr(adapter, "client", None), "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001 - best-effort teardown
+                        pass
+    except Exception as exc:  # noqa: BLE001 - DB/connection error -> exit 2
+        print(f"select-references: failed to measure: {exc!r}")
+        return EXIT_OTHER_ERROR
+
+    entries, notes = build_reference_entries(measured, frozen_date)
+    rows = []
+    for coin in coins:
+        entry = entries.get(coin)
+        rows.append(
+            [
+                coin,
+                entry.exchange if entry else "none",
+                f"{entry.completeness_pct:.2f}" if entry else "n/a",
+                f"{entry.quote_volume_30d:,.2f}" if entry else "n/a",
+                f"{entry.spread_snapshot_bps:.4f}" if entry else "n/a",
+                (entry.override_reason or "-") if entry else "-",
+            ]
+        )
+
+    print(f"select-references: frozen_date={frozen_date.isoformat()} "
+          f"spread_samples={args.spread_samples}")
+    print("config: nothing written — commit the values from this table by hand")
+    print()
+    print(
+        format_table(
+            ["coin", "exchange", "completeness %", "volume USDT", "spread bps", "override"],
+            rows,
+            ["l", "l", "r", "r", "r", "l"],
+        )
+    )
+    warning = concentration_report(entries)
+    if warning:
+        print()
+        print(f"WARNING: {warning}")
+    if notes:
+        print()
+        print("notes:")
+        for note in notes:
+            print(f"  - {note}")
+    if len(entries) < len(coins):
+        print()
+        print(f"placed {len(entries)} of {len(coins)} coins; the rest need a note, not a guess")
+    return EXIT_OK
+
+
+def _stale_days(window_end: datetime, last_bar: datetime | None) -> int | None:
+    """Days between the volume window end and a venue's newest closed daily bar."""
+    if last_bar is None:
+        return None
+    return max((window_end.date() - last_bar.date()).days, 0)
+
+
+async def _screen(args: argparse.Namespace) -> int:
+    """Rank every universe coin against the frozen rules; write a dated report."""
+    from app.configs import ConfigError, config_fingerprint, load_required_configs
+    from app.ingest.adapters import get_adapter
+    from app.screener.metrics import load_completeness
+    from app.screener.report import ScreenerRow, render_screener_report, write_report
+    from app.screener.rules import CoinMetrics, admission
+    from app.screener.select import choose_reference, measure_coin
+    from app.screener.tables import format_table
+
+    try:
+        loaded = load_required_configs()
+    except ConfigError as exc:
+        print(f"screen: {exc}")
+        return EXIT_OTHER_ERROR
+
+    fingerprint = config_fingerprint(loaded)
+    thresholds = loaded.thresholds
+    universe = loaded.universe
+    coins = _split_csv(args.coins) if args.coins else sorted(universe.coins)
+    unknown = sorted(set(coins) - set(universe.coins))
+    if unknown:
+        print(f"screen: coin(s) not in the universe: {unknown}")
+        return EXIT_OTHER_ERROR
+
+    engine = app_engine()
+    adapters = {}
+    try:
+        window_end = await _newest_daily_open(engine)
+        completeness = await load_completeness(engine)
+    except Exception as exc:  # noqa: BLE001 - DB error -> exit 2
+        await engine.dispose()
+        print(f"screen: failed to read stored data: {exc!r}")
+        return EXIT_OTHER_ERROR
+
+    rows_by_instrument: dict[str, list] = {}
+    for series in completeness:
+        rows_by_instrument.setdefault(series.instrument, []).append(series)
+
+    try:
+        for venue in ("binance", "bybit", "okx"):
+            try:
+                adapters[venue] = get_adapter(venue)
+            except Exception as exc:  # noqa: BLE001 - reported, not fatal
+                print(f"screen: {venue} client unavailable: {exc!r}")
+
+        screener_rows: list[ScreenerRow] = []
+        drift: list[str] = []
+        notes: list[str] = []
+
+        for coin in coins:
+            instrument = f"{coin}/USDT"
+            stored = rows_by_instrument.get(instrument, [])
+            listed_venues = len({row.exchange for row in stored})
+            history_days = max((row.history_days for row in stored), default=0)
+            committed = loaded.reference.coins.get(coin)
+
+            measured = await measure_coin(
+                engine, coin, adapters, spread_samples=args.spread_samples
+            )
+
+            if committed is not None:
+                reference = committed.exchange
+                if reference not in measured:
+                    notes.append(
+                        f"{coin}: committed reference {reference} returned no measurement"
+                    )
+                if measured:
+                    fresh_winner = choose_reference(measured)
+                    if fresh_winner is not None and fresh_winner != reference:
+                        drift.append(
+                            f"{coin}: measured winner {fresh_winner}, committed "
+                            f"{reference} (using the committed map)"
+                        )
+            else:
+                reference = choose_reference(measured) or "none"
+                notes.append(
+                    f"{coin}: no committed reference "
+                    f"(measured winner {reference}); excluded from the map, not invented"
+                )
+
+            chosen = measured.get(reference)
+            if chosen is None:
+                # No measurable venue: fall back to the best measured numbers only
+                # for display. The rules see zeros/None and fail — never a pass.
+                best = max(
+                    measured.values(),
+                    key=lambda m: m.quote_volume_30d,
+                    default=None,
+                )
+                completeness_pct = best.completeness_pct if best else Decimal("0")
+                volume = best.quote_volume_30d if best else Decimal("0")
+                spread = best.spread_bps if best else None
+                stale = None
+            else:
+                completeness_pct = chosen.completeness_pct
+                volume = chosen.quote_volume_30d
+                spread = chosen.spread_bps
+                daily = next(
+                    (
+                        row
+                        for row in stored
+                        if row.exchange == reference and row.timeframe == "1d"
+                    ),
+                    None,
+                )
+                stale = _stale_days(window_end, daily.last_bar if daily else None)
+
+            metrics = CoinMetrics(
+                coin=coin,
+                venues_listed=listed_venues,
+                history_days=history_days,
+                completeness_pct=completeness_pct,
+                quote_volume_30d=volume,
+                spread_bps=spread,
+                stale_days=stale,
+            )
+            decision = admission(
+                metrics, thresholds, role=universe.coins[coin].role
+            )
+            screener_rows.append(
+                ScreenerRow(
+                    coin=coin,
+                    role=universe.coins[coin].role,
+                    reference=reference,
+                    listed_venues=listed_venues,
+                    history_days=history_days,
+                    completeness_pct=completeness_pct,
+                    quote_volume_30d=volume,
+                    spread_bps=spread,
+                    stale_days=stale,
+                    status=decision.status,
+                    failing=decision.failing,
+                    narrow=any(
+                        rule.narrow_miss is True for rule in decision.failing
+                    ),
+                )
+            )
+    finally:
+        await engine.dispose()
+        for adapter in adapters.values():
+            close = getattr(getattr(adapter, "client", None), "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - best-effort teardown
+                    pass
+
+    generated_at = datetime.now(UTC).date()
+    text_report = render_screener_report(
+        generated_at=generated_at,
+        git_sha=_git_sha(),
+        fingerprint=fingerprint,
+        calibration_date=thresholds.calibrated_at,
+        reference_hash=loaded.reference_hash,
+        rows=screener_rows,
+        drift=drift,
+        notes=notes,
+    )
+    print(text_report)
+
+    if args.no_write:
+        print("\nscreen: --no-write given; no report file written")
+    else:
+        path = write_report(
+            Path(args.reports_dir), f"screener-{generated_at.isoformat()}", text_report
+        )
+        print(f"\nscreen: wrote {path}")
+
+    # A ranked table for humans, independent of the report body.
+    if screener_rows:
+        print()
+        print(
+            format_table(
+                ["coin", "reference", "volume_30d", "spread_bps", "status"],
+                [
+                    [
+                        row.coin,
+                        row.reference,
+                        f"{row.quote_volume_30d:,.0f}",
+                        "n/a" if row.spread_bps is None else f"{row.spread_bps:.4f}",
+                        row.status,
+                    ]
+                    for row in sorted(
+                        screener_rows, key=lambda r: (-r.quote_volume_30d, r.coin)
+                    )
+                ],
+                ["l", "l", "r", "r", "l"],
+            )
+        )
+
+    return EXIT_OK
+
+
 async def _seed() -> int:
     engine = owner_engine()
     try:
@@ -795,6 +1113,45 @@ def main(argv: list[str] | None = None) -> int:
     )
     calibrate_parser.set_defaults(no_write=False)
 
+    select_parser = sub.add_parser(
+        "select-references",
+        help="measure every coin and propose one reference venue per coin "
+        "(reads candles + live reads; writes nothing)",
+    )
+    select_parser.add_argument(
+        "--coins", help="comma list of universe coins (default: every universe coin)"
+    )
+    select_parser.add_argument(
+        "--frozen-date", help="ISO-8601 date recorded as frozen_date (default: today UTC)"
+    )
+    select_parser.add_argument(
+        "--spread-samples",
+        type=int,
+        default=5,
+        help="order-book readings per venue (default: 5, one burst)",
+    )
+
+    screen_parser = sub.add_parser(
+        "screen",
+        help="rank every universe coin against the frozen rules and write a "
+        "dated report (never edits config/)",
+    )
+    screen_parser.add_argument(
+        "--no-write", action="store_true", help="print only; write no report file"
+    )
+    screen_parser.add_argument(
+        "--reports-dir", default="reports", help="directory for the dated report"
+    )
+    screen_parser.add_argument(
+        "--spread-samples",
+        type=int,
+        default=5,
+        help="order-book readings per venue (default: 5, one burst)",
+    )
+    screen_parser.add_argument(
+        "--coins", help="comma list of universe coins (default: every universe coin)"
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -807,6 +1164,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_backfill(args))
     if args.command == "calibrate":
         return asyncio.run(_calibrate(args))
+    if args.command == "select-references":
+        return asyncio.run(_select_references(args))
+    if args.command == "screen":
+        return asyncio.run(_screen(args))
     if args.command == "seed":
         return asyncio.run(_seed())
 

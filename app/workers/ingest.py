@@ -44,6 +44,16 @@ async def _run(engine: AsyncEngine) -> None:
 
 
 def main() -> None:
+    """Refuse to start on invalid committed config, then run the heartbeat loop."""
+    from app.configs import ConfigError
+    from app.main import validate_startup_config
+
+    try:
+        fingerprint = validate_startup_config()
+    except ConfigError as exc:
+        print(f"ingest: refusing to start — {exc}", flush=True)
+        raise SystemExit(2) from None
+    print(f"config: {fingerprint}", flush=True)
     asyncio.run(_run(ingest_engine()))
 
 
