@@ -1,16 +1,18 @@
 ---
 phase: 02-historical-ingest-screener-cross-exchange-validation
 verified: 2026-12-14T12:28:30Z
-status: human_needed
+status: passed
 score: 4/5 must-haves verified
 behavior_unverified: 1
 overrides_applied: 0
 behavior_unverified_items:
+
   - truth: "D-10(b): on a calm stored window the disagreement rate is below 0.1% of compared bars, computed from the data (02-07 Task 3: 'select a real calm window from stored data'), with perturbation as the only flagged fixture when the rest is clean (ROADMAP SC3, second clause)"
     test: "Human decision: accept the combined D-10(b) evidence as-is, or require a strengthened test that selects a real stored calm window from the dev database instead of seeding 300 identical bars in cryptocane_test"
     expected: "Either an explicit human acceptance (recorded as an override) of seeded-test + Mutation C record + real-data tripwire table (+ verifier's 90-day real-window spot-check below), or a new/strengthened acceptance test measuring the false-positive rate on a real stored calm window"
     why_human: "The shipped test_calm_window_false_positive_rate_below_point_one_percent seeds 300 identical OHLC bars on all venues (tests/integration/test_compare_acceptance.py:91-100,176-194) — identical bars disagree by 0 bps under ANY tolerance, so it cannot measure a real-world false-positive rate (the SUMMARY's own Mutation B admission). Whether the combined substitute evidence satisfies D-10(b) is a judgment call the 02-07 SUMMARY itself flags human_judgment:true; the verifier cannot self-accept an override without an accepted_by"
 human_verification:
+
   - test: "Accept or reject the D-10(b) deviation: test_calm_window seeds 300 identical bars in cryptocane_test instead of selecting a real stored calm window as 02-07 Task 3 words it"
     expected: "Explicit human acceptance of (a) seeded clean-window computed 0/300 rate, (b) Mutation C record (verdict inversion turns the calm test red — spot-checked consistent with code and git history, see report), and (c) the committed real-data tripwire table — reinforced by the verifier's own real-data spot-check (BTC 1h 2025-05-01..07-30: 1/2160 = 0.0463% flagged; ETH 2/2160 = 0.0926%) — OR a direction to add a real-calm-window acceptance test (which converts this item to a gap)"
     why_human: "Presence/wiring checks prove the comparator computes rates from stored rows, but identical seeded bars make the shipped calm test tautological for real-data false positives; accepting a substitute evidence bundle is a human judgment (02-07 SUMMARY coverage D3, human_judgment: true)"

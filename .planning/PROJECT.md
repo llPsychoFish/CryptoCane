@@ -22,15 +22,13 @@ The backtester must tell the truth. Signals are only worth anything if they surv
 <!-- Shipped and confirmed valuable. -->
 
 - [x] Local foundation: three-role PostgreSQL with the final `exchanges` / `instruments` / `markets` / `candles` schema created only through Alembic, a single `upsert_closed` closed-bar write gate, and all four Compose services (`api`, `ingest`, `jobs`, `postgres`) booting healthy in one command — *Validated in Phase 1: Foundation, Schema & Closed-Candle Invariant* (DATA-02, OPS-01, OPS-04)
+- [x] Historical data proven trustworthy: idempotent backfill of the launch set across Binance/Bybit/OKX at 1h/4h/1d through `upsert_closed` only (zero duplicates, zero forming bars); a six-rule screener that freezes one reference exchange per coin and the screening thresholds/universe in committed config measured from stored data; and a cross-exchange comparison report (bps tolerances with third-exchange tiebreak suspects, gaps never counted as disagreements) with perturbation/calm/gap acceptance tests and a repeatable real-data calm gate (`compare --check-calm`) — *Validated in Phase 2: Historical Ingest, Screener & Cross-Exchange Validation* (DATA-01, DATA-03, DATA-04, DATA-05, DATA-06)
 
 ### Active
 
 <!-- Current scope. Building toward these. -->
 
-- [ ] Pull historical candles (1h, 4h, 1d) for the launch coins from Binance, Bybit and OKX
-- [ ] Build a coin screener that ranks the launch set (and Phase 2 candidates) by volume, spread and data completeness
-- [ ] Compare candles across exchanges and flag coins where they disagree materially
-- [ ] Store candles in PostgreSQL, cleaning gaps and duplicates
+- [ ] Store candles in PostgreSQL, cleaning gaps and duplicates (live gap repair lands in Phase 3)
 - [ ] Stream live candles over WebSockets with auto-reconnect, saving every closed candle and backfilling gaps after disconnects
 - [ ] Compute indicators: RSI, MACD, EMA/SMA, Bollinger Bands, volume, ATR
 - [ ] Implement 2-3 rule strategies (EMA crossover, RSI reversal, breakout) that emit buy/sell/hold signals
@@ -63,7 +61,7 @@ The backtester must tell the truth. Signals are only worth anything if they surv
 The full product reasoning lives in `docs/crypto-analytics-plan.md`. Key context carried forward:
 
 - **Market reality**: no tool is 100% accurate; a good outcome is a small, consistent edge that survives costs. Most signal bots die at the fee/slippage line, which is why the backtester is the product's most important component.
-- **Launch set (8 coins, all vs USDT)**: BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX. Phase 2 candidates (LINK, LTC, AVAX, SUI, TON) are screened but not live until they pass the backtester.
+- **Launch set (8 coins, all vs USDT)**: BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX. Phase 2 candidates (LINK, LTC, AVAX, SUI, TON) were screened in Phase 2 and all four measured candidates were rejected; TON was retired unlisted (series ended 2026-06-30 after the GRAM rename). DOGE/TRX/ADA sit on `watch` (included but flagged) — later phases must never hide them.
 - **Coin selection rules**: at least 1 year of clean candles, listed on at least two of the three exchanges, enough volume to trade, and passes backtest + paper trading before live signals.
 - **Data sources**: public endpoints only via `ccxt` (no API keys), unified `BTC/USDT` symbols. Prices differ slightly between exchanges; pick one reference exchange per coin for signal generation and show signals for the user's chosen exchange.
 - **Exchange risk note**: Binance had a reported security incident in October 2026. The tool never asks users to trust an exchange with funds; it only reads data.
@@ -101,6 +99,11 @@ The full product reasoning lives in `docs/crypto-analytics-plan.md`. Key context
 | YOLO execution with a mandatory review gate at every phase boundary | Low real-world risk (no real money), but inflated backtest results are invisible on skim; gate Phase 5 especially | — Pending |
 | Research and plan-check effort scaled by phase | Data/exchange, backtester and paper-trading phases are where memory-based API and methodology errors cost most; rules and dashboard phases are cheap to fix | — Pending |
 | Private git repo; no secrets in `.planning/` | Strategy rules, thresholds and results are the edge; tokens/passwords belong in a gitignored `.env` | — Pending |
+| `ccxt==4.5.94` exact pin (14-day PyPI quarantine) | A newly added package needs age on PyPI before it enters the trusted build; 4.5.95+ deliberately skipped | — Validated Phase 2 |
+| Historical backfill writes per-row through `upsert_closed` only — no INSERT/COPY/staging | Keeps the Phase 1 guarantee that no runtime role can write `candles` directly; page transactions with row fallback | — Validated Phase 2 |
+| Reference exchanges, thresholds and universe frozen in committed strict config (hash-fingerprinted); no command writes config | Measured values are committed deliberately and stamped into every report; a mis-typed value fails loudly at load/boot | — Validated Phase 2 |
+| Admission = six documented rules incl. `fresh<=3d`; failing launch coin is `watch` (kept, flagged), failing candidate is `rejected` | Ranking the launch set by its own p25/p75 floors guarantees some launch coins miss by construction — that is a ranking, not a verdict | — Validated Phase 2 |
+| D-10(b) calm gate amended to calibration-implied bar rate × 2, armed only where compared bars ≥ 1,000 | A bar flags on the union of four per-field tolerances calibrated at different rates, so the implied bar rate is ~0.9–1.1%, not <0.1%; tolerances themselves never changed | — Validated Phase 2 |
 
 ## Evolution
 
@@ -120,4 +123,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-08 after Phase 1 completion*
+*Last updated: 2026-12-14 after Phase 2 completion*

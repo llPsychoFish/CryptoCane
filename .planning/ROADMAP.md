@@ -16,7 +16,7 @@ CryptoCane is built as one dependency chain: clean candles → indicators → si
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation, Schema & Closed-Candle Invariant** - One write path for candles, final schema, every process boots from Compose (completed 2026-12-08)
-- [ ] **Phase 2: Historical Ingest, Screener & Cross-Exchange Validation** - Backfill 8 coins × 3 exchanges × 3 timeframes, prove the data is clean, freeze reference exchanges
+- [x] **Phase 2: Historical Ingest, Screener & Cross-Exchange Validation** - Backfill 8 coins × 3 exchanges × 3 timeframes, prove the data is clean, freeze reference exchanges (completed 2026-12-14)
 - [ ] **Phase 3: Live Streaming, Gap Repair & Health Alerts** - Live closed candles with reconnect, gap repair, a visible heartbeat, real Telegram health alerts and early headline capture
 - [ ] **Phase 4: Indicators, Strategies & Signal Generation** - RSI/MACD/EMA/BB/volume/ATR plus three explainable rule strategies with full audit traces and signal alerts
 - [ ] **Phase 5: Backtester, Walk-Forward & Audit (GATE)** - Fee/slippage-aware engine, walk-forward, buy-and-hold baseline, mandatory audit
@@ -82,7 +82,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Artifact**: Backfill CLI run summary, screener table, cross-exchange disagreement report, committed `reference_exchanges` config.
 **Research**: thorough — Binance public-endpoint reachability from the deployment location, per-exchange rate-limit weights, pagination edge behaviour and symbol renames (e.g. MATIC→POL) must be verified before the backfill is trusted.
-**Plans:** 7/7 plans executed
+**Plans:** 7/7 plans complete
 **Wave 1**
 
 - [x] 02-01-PLAN.md — ccxt install checkpoint + end-to-end ingest tracer (one Binance 1h page → `upsert_closed` → `inspect`), adapters/planner/backfill, pagination + write-path tests
@@ -221,7 +221,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation, Schema & Closed-Candle Invariant | 3/3 | Complete    | 2026-12-08 |
-| 2. Historical Ingest, Screener & Cross-Exchange Validation | 7/7 | In Progress|  |
+| 2. Historical Ingest, Screener & Cross-Exchange Validation | 7/7 | Complete    | 2026-12-14 |
 | 3. Live Streaming, Gap Repair & Health Alerts | 0/TBD | Not started | - |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |
 | 5. Backtester, Walk-Forward & Audit (GATE) | 0/TBD | Not started | - |

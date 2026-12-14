@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 02
-current_phase_name: historical-ingest-screener-cross-exchange-validation
-status: executing
-stopped_at: Completed 02-07-PLAN.md
-last_updated: "2026-12-14T12:15:15.036Z"
+current_phase: 3
+current_phase_name: Live Streaming, Gap Repair & Health Alerts
+status: planning
+stopped_at: Phase 2 complete, ready to plan Phase 3
+last_updated: "2026-12-14T13:03:10.767Z"
 last_activity: 2026-12-14
-last_activity_desc: "Completed 02-07-PLAN.md (cross-exchange disagreement report + tripwires)"
+last_activity_desc: Phase 2 complete, transitioned to Phase 3
 progress:
   total_phases: 2
   completed_phases: 2
@@ -20,17 +20,17 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-05)
+See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** The backtester must tell the truth — signals must survive realistic fees, slippage, walk-forward testing and a buy-and-hold comparison.
-**Current focus:** Phase 02 — historical-ingest-screener-cross-exchange-validation
+**Current focus:** Phase 3 — Live Streaming, Gap Repair & Health Alerts
 
 ## Current Position
 
-Phase: 02 (historical-ingest-screener-cross-exchange-validation) — EXECUTING
-Plan: 7 of 7
-Status: All Phase 02 plans executed (7/7) — awaiting phase verification
-Last activity: 2026-12-14 — Completed 02-07 (cross-exchange disagreement report + real-data tripwires)
+Phase: 3 — Live Streaming, Gap Repair & Health Alerts
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-14 — Phase 2 complete, transitioned to Phase 3
 
 Progress: [██████████] 100%
 
@@ -38,7 +38,7 @@ Progress: [██████████] 100%
 
 **Velocity:**
 
-- Total plans completed: 3
+- Total plans completed: 10
 - Average duration: —
 - Total execution time: 0 hours
 
@@ -47,6 +47,7 @@ Progress: [██████████] 100%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01 | 3 | - | - |
+| 2 | 7 | - | - |
 
 **Recent Trend:**
 
@@ -101,6 +102,10 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase 02] 02-06: effective universe is 8 coins — admitted BTC/ETH/SOL/XRP/BNB; **watch (included but flagged)** DOGE/TRX/ADA; all four candidates rejected. Later phases must render `watch` as included-but-flagged, never hidden.
 - [Phase ?]: 02-07: calibration benchmark re-read from same selection as run (observed-vs-benchmark 1.00x proves counting paths agree); frozen config untouched
 - [Phase ?]: 02-07: calm-window test seeds 300 identical bars in cryptocane_test (deviation documented in 02-07-SUMMARY D3); real-window D-10b evidence is seeded test + rendered rate + tripwire table
+- [Phase 02] 02-07 close-out: D-10(b) accepted as a human override (the test DB is truncated by design, so pytest cannot select a real stored calm window). The verifier's one-off spot-check became the committed read-only `compare --check-calm` gate (1h/4h/1d, launch-8 default scope from committed config, BTC+ETH informational row).
+- [Phase 02] 02-07 D-10(b) criterion amendment: the bar-level limit is calibration-implied rate × 2 (expected counted directly from stored rows: 1h 0.8600%, 4h 1.0448%, 1d 1.1088%), armed only where compared bars ≥ 1,000; the legacy 0.1% limit was mis-specified (a bar flags on the union of four per-field tolerances). Frozen tolerances unchanged (`thresholds=5f791921b9fc`); `config/` byte-identical after every run.
+- [Phase 02] 02-07 real-data findings: observed launch-8 rates (1h 84/17280=0.4861%, 4h 28/4320=0.6481%, 1d 4/720=0.5556%) sit below the calibration-implied rates — no comparator defect. The 11 all-12 1d flags are scattered (densest SUI×binance 5/90, no venue on every bar), so no alignment-bug signature; BTC's 2025-07-10 high is a genuine one-off spike-day divergence, not misalignment.
+- [Phase 02] Phase 2 closed with 31/31 STRIDE threats mitigated and verified (`02-SECURITY.md`, threats_open 0); advisory `02-REVIEW.md` still lists 4 Critical / 13 Warning correctness findings to fix with `/gsd-code-review 02 --fix` — they did not block phase completion.
 
 ### Pending Todos
 
@@ -160,6 +165,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-14T12:15:15.017Z
-Stopped at: Completed 02-07-PLAN.md
+Last session: 2026-12-14T13:03:10.767Z
+Stopped at: Phase 2 complete (verified, threat-secured), ready to plan Phase 3
 Resume file: None
