@@ -63,6 +63,12 @@ EXIT_REJECTED = 3  # the guard rejected the unclosed bar as required
 # SQLSTATE raised by `upsert_closed`'s `USING ERRCODE = 'check_violation'`.
 CHECK_VIOLATION = "23514"
 
+# Default `compare --check-calm` window: the verifier's fixed 90-day real-data
+# spot-check window (2025-05-01 .. 2025-07-30, until exclusive). Fixed a
+# priori — never re-shopped to find a passing window.
+CALM_WINDOW_START = datetime(2025, 5, 1, tzinfo=UTC)
+CALM_WINDOW_END = datetime(2025, 7, 30, tzinfo=UTC)
+
 INSPECT_SQL = """
 SELECT exchange,
        instrument,
@@ -239,6 +245,18 @@ def backfill_exit_code(results: list) -> int:
         if any((result.note or "").startswith("failed:") for result in results)
         else EXIT_OK
     )
+
+
+def _calm_exit_code(gate_results) -> int:
+    """0 when every armed calm gate passes, else EXIT_OTHER_ERROR (2).
+
+    Informational (unarmed) rows never decide the exit code. This is the
+    single exit-decision function the live check and the in-memory
+    tightened-tolerance proof both drive.
+    """
+    from app.compare.report import calm_gates_pass
+
+    return EXIT_OK if calm_gates_pass(gate_results) else EXIT_OTHER_ERROR
 
 
 def _print_checksums(rows: list) -> None:
@@ -1042,6 +1060,208 @@ async def _screen(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+async def _expected_calm_aggregates(engine, loaded, timeframes) -> tuple[dict, list[str]]:
+    """Calibration-implied bar flag counts per timeframe, counted directly.
+
+    Universe mirrors ``_pairwise_samples`` defaults (the scope calibration
+    used): every instrument DISTINCT in ``public.candles``, full stored
+    history, no window. Counting is direct bar counting through
+    ``summarize_comparisons`` — the same align/flag definitions as the
+    observed side (a bar flagged once if any field verdict is not ``agree``;
+    gap bars excluded from compared) — never per-field pair exceedance
+    probabilities multiplied together (fields are correlated, so that would
+    fabricate the expected rate). Tolerances are always the frozen committed
+    ones: this benchmark is the frozen calibration by definition.
+
+    The reference passed to ``summarize_comparisons`` is the coin's committed
+    reference where one exists, else ``"binance"`` as a placeholder: the
+    D-09 tiebreak is a full pairwise matrix that never special-cases the
+    reference, so the placeholder cannot change a verdict (a single-venue
+    instrument such as TON contributes only gap bars and zero compared).
+    """
+    from app.compare.report import load_comparison_rows, summarize_comparisons
+
+    venues = ("binance", "bybit", "okx")
+    thresholds = loaded.thresholds
+    async with engine.connect() as conn:
+        instruments = [
+            row[0]
+            for row in (
+                await conn.execute(
+                    text(
+                        "SELECT DISTINCT instrument FROM public.candles "
+                        "ORDER BY instrument"
+                    )
+                )
+            ).all()
+        ]
+    aggregates: dict[str, tuple[int, int]] = {tf: (0, 0) for tf in timeframes}
+    for instrument in instruments:
+        coin = instrument.split("/")[0]
+        entry = loaded.reference.coins.get(coin)
+        reference = entry.exchange if entry is not None else "binance"
+        for timeframe in timeframes:
+            rows = await load_comparison_rows(engine, instrument, timeframe, None, None)
+            if not rows:
+                continue
+            summaries, _ = summarize_comparisons(
+                rows, reference, venues, thresholds.tolerances[timeframe]
+            )
+            flagged, compared = aggregates[timeframe]
+            for summary in summaries:
+                flagged += summary.disagreements
+                compared += summary.compared_bars
+            aggregates[timeframe] = (flagged, compared)
+    return aggregates, instruments
+
+
+async def _check_calm(args: argparse.Namespace, *, observed_tolerances=None) -> int:
+    """Read-only D-10(b) calm-window check (amended gate), never writes.
+
+    Home choice: the ``--check-calm`` flag lives on the existing ``compare``
+    subcommand because all compare wiring (committed-config loading, app-role
+    engine, exit-code contract, skipped-with-reason handling) already lives
+    in this module next to ``_compare``; the pure gate maths (aggregation,
+    threshold decision, formatting, magnitudes) lives in
+    ``app.compare.report`` beside ``summarize_comparisons`` so DB-free unit
+    tests and the in-memory failure proof drive the identical functions with
+    no comparator maths duplicated here.
+
+    Defaults (overridable): the verifier window 2025-05-01..2025-07-30, the
+    launch-8 universe from committed config (role=``launch``, never a
+    hard-coded list), timeframes 1h,4h,1d. Check mode writes nothing — no
+    report file with or without ``--no-write``, nothing under ``config/``.
+
+    ``observed_tolerances`` exists solely so the failure proof can drive this
+    identical code path with observed-side tolerances scaled in memory; the
+    expected benchmark always uses the frozen committed tolerances.
+    """
+    from app.compare.report import (
+        evaluate_calm_gate,
+        flagged_bar_details,
+        format_calm_check,
+        load_comparison_rows,
+        summarize_comparisons,
+        timeframe_aggregates,
+    )
+    from app.configs import ConfigError, config_fingerprint, load_required_configs
+    from app.domain import timeframe_to_timedelta
+
+    try:
+        loaded = load_required_configs()
+    except ConfigError as exc:
+        print(f"compare --check-calm: {exc}")
+        return EXIT_OTHER_ERROR
+
+    thresholds = loaded.thresholds
+    fingerprint = config_fingerprint(loaded)
+
+    try:
+        since = _parse_iso_utc(args.since) if args.since else CALM_WINDOW_START
+        until = _parse_iso_utc(args.until) if args.until else CALM_WINDOW_END
+        timeframes = (
+            tuple(_split_csv(args.timeframes)) if args.timeframes else ("1h", "4h", "1d")
+        )
+        for timeframe in timeframes:
+            timeframe_to_timedelta(timeframe)
+        if since >= until:
+            raise ValueError(
+                f"--since ({since.isoformat()}) must be before --until ({until.isoformat()})"
+            )
+        observed_by_tf = (
+            observed_tolerances if observed_tolerances is not None else thresholds.tolerances
+        )
+        for timeframe in timeframes:
+            if timeframe not in observed_by_tf:
+                raise ValueError(f"no tolerances for timeframe {timeframe!r}")
+    except ValueError as exc:
+        print(f"compare --check-calm: {exc}")
+        return EXIT_OTHER_ERROR
+
+    if args.coins:
+        coins = _split_csv(args.coins)
+        scope_label = "explicit --coins"
+    else:
+        coins = sorted(
+            coin
+            for coin, entry in loaded.universe.coins.items()
+            if entry.role == "launch"
+        )
+        scope_label = "launch-8 from config coin_universe.toml (role=launch)"
+
+    venues = ("binance", "bybit", "okx")
+    summaries = []
+    findings = []
+    skipped: list[str] = []
+    daily_rows: dict[str, tuple[list, str]] = {}
+
+    engine = app_engine()
+    try:
+        expected_aggregates, instruments = await _expected_calm_aggregates(
+            engine, loaded, timeframes
+        )
+        for coin in coins:
+            entry = loaded.reference.coins.get(coin)
+            if entry is None:
+                skipped.append(f"{coin}: no committed reference (skipped, not guessed)")
+                continue
+            instrument = f"{coin}/USDT"
+            for timeframe in timeframes:
+                rows = await load_comparison_rows(engine, instrument, timeframe, since, until)
+                if not rows:
+                    skipped.append(f"{coin} {timeframe}: no stored bars in the window")
+                    continue
+                item_summaries, item_findings = summarize_comparisons(
+                    rows, entry.exchange, venues, observed_by_tf[timeframe]
+                )
+                summaries.extend(item_summaries)
+                findings.extend(item_findings)
+                if timeframe == "1d":
+                    daily_rows[instrument] = (rows, entry.exchange)
+    except Exception as exc:  # noqa: BLE001 - DB error -> exit 2, no traceback
+        print(f"compare --check-calm: failed to read stored data: {exc!r}")
+        return EXIT_OTHER_ERROR
+    finally:
+        await engine.dispose()
+
+    gate_rows = evaluate_calm_gate(
+        expected_aggregates, timeframe_aggregates(summaries), timeframes=timeframes
+    )
+    flagged_1d = []
+    for instrument in sorted(daily_rows):
+        rows, reference = daily_rows[instrument]
+        daily_findings = [
+            finding
+            for finding in findings
+            if finding.instrument == instrument and finding.timeframe == "1d"
+        ]
+        flagged_1d.extend(flagged_bar_details(rows, daily_findings, reference, venues))
+
+    expected_universe = (
+        f"all instruments in public.candles ({len(instruments)}:"
+        f" {','.join(instruments)}), full stored history, frozen tolerances;"
+        " bar flagged once if any field verdict != agree via"
+        " summarize_comparisons; gap bars excluded from compared"
+        " (mirrors _pairwise_samples default scope)"
+    )
+    print(
+        format_calm_check(
+            window_start=since,
+            window_end=until,
+            coins=coins,
+            scope_label=scope_label,
+            timeframes=timeframes,
+            expected_universe=expected_universe,
+            gate_rows=gate_rows,
+            summaries=summaries,
+            flagged_1d=flagged_1d,
+            skipped=skipped,
+            fingerprint=fingerprint,
+        )
+    )
+    return _calm_exit_code(gate_rows)
+
+
 async def _compare(args: argparse.Namespace) -> int:
     """Compare every selected coin/timeframe against its committed reference.
 
@@ -1050,6 +1270,9 @@ async def _compare(args: argparse.Namespace) -> int:
     never-overwrite writer. The calibration benchmark is re-read from the same
     rows and window, never hard-coded.
     """
+    if getattr(args, "check_calm", False):
+        return await _check_calm(args)
+
     from app.compare.report import (
         calibration_exceedance,
         load_comparison_rows,
@@ -1351,6 +1574,14 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=10,
         help="top flagged bars and days to list (default: 10)",
+    )
+    compare_parser.add_argument(
+        "--check-calm",
+        action="store_true",
+        help="read-only D-10(b) calm-window check instead of a report: defaults are "
+        "window 2025-05-01..2025-07-30, launch-8 coins from config, 1h/4h/1d; "
+        "writes no file (with or without --no-write); exits 2 if an armed "
+        "timeframe exceeds expected x2 (see --check-calm docstring in _check_calm)",
     )
 
     args = parser.parse_args(argv)

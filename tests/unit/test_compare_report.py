@@ -15,10 +15,16 @@ from app.compare.report import (
     CalibrationRate,
     CoinTimeframeSummary,
     FieldFinding,
+    btc_eth_aggregates,
     calibration_exceedance,
+    calm_gates_pass,
+    evaluate_calm_gate,
+    flagged_bar_details,
+    format_calm_check,
     october_binance_check,
     render_disagreement_report,
     summarize_comparisons,
+    timeframe_aggregates,
 )
 from app.configs.thresholds import Thresholds, ToleranceSet
 
@@ -368,3 +374,162 @@ def test_benchmark_table_renders_observed_beside_exact_fraction():
     assert "1.0000%" in text  # 3 / 300 observed
     assert "0.1000%" in text  # 1 / 1000 benchmark
     assert "10.00x" in text
+
+
+# --- D-10(b) amended calm gate (pure, synthetic) ------------------------------
+#
+# Gate: observed pooled bar rate <= CALM_MARGIN_FACTOR (2) x the
+# calibration-implied expected rate, armed only where compared >= 1000.
+# The 2x boundary itself passes (only strictly greater fails), matching the
+# "observed > 2x expected fails" formulation of the amendment.
+
+
+def _summary_inst(instrument: str, timeframe: str, compared: int, disagreements: int):
+    return CoinTimeframeSummary(
+        instrument=instrument,
+        timeframe=timeframe,
+        compared_bars=compared,
+        agreements=compared - disagreements,
+        disagreements=disagreements,
+        gaps={venue: 0 for venue in VENUES},
+        suspects={venue: 0 for venue in VENUES},
+        field_disagreements={field: 0 for field in ("open", "high", "low", "close")},
+        field_pair_checks={field: 0 for field in ("open", "high", "low", "close")},
+        field_pair_disagreements={field: 0 for field in ("open", "high", "low", "close")},
+    )
+
+
+def test_calm_aggregate_is_sum_over_sum_not_mean_of_coin_rates():
+    summaries = [
+        _summary_inst("BTC/USDT", "1h", 100, 1),
+        _summary_inst("ETH/USDT", "1h", 10, 10),
+    ]
+    # Pooled: 11/110 = 10%. A mean of the per-coin rates would read 50.5%.
+    assert timeframe_aggregates(summaries) == {"1h": (11, 110)}
+
+
+def test_calm_gate_observed_equal_to_expected_passes():
+    rows = evaluate_calm_gate(
+        {"1h": (860, 100000)},  # expected 0.86%
+        {"1h": (860, 100000)},  # observed 0.86%
+        timeframes=("1h",),
+    )
+    assert rows[0].armed is True
+    assert rows[0].passed is True
+    assert rows[0].threshold_rate == 0.0172
+    assert calm_gates_pass(rows) is True
+
+
+def test_calm_gate_above_double_expected_fails():
+    rows = evaluate_calm_gate(
+        {"1h": (860, 100000)},
+        {"1h": (2000, 100000)},  # 2.0% > 1.72% threshold
+        timeframes=("1h",),
+    )
+    assert rows[0].passed is False
+    assert calm_gates_pass(rows) is False
+
+
+def test_calm_gate_exactly_double_expected_passes():
+    rows = evaluate_calm_gate(
+        {"1h": (860, 100000)},
+        {"1h": (1720, 100000)},  # exactly 2x expected
+        timeframes=("1h",),
+    )
+    assert rows[0].passed is True
+
+
+def test_calm_gate_unarmed_timeframe_never_gates():
+    # 1d over 90 days for 8 coins: 720 compared < 1000, so even a 10% rate is
+    # informational only and cannot fail the gate.
+    rows = evaluate_calm_gate(
+        {"1d": (97, 8748)},
+        {"1d": (72, 720)},
+        timeframes=("1d",),
+    )
+    assert rows[0].armed is False
+    assert rows[0].passed is None
+    assert calm_gates_pass(rows) is True
+
+
+def test_calm_gate_armed_at_exactly_1000_compared():
+    rows = evaluate_calm_gate(
+        {"1d": (10, 1000)},
+        {"1d": (15, 1000)},  # 1.5% <= 2% threshold, and compared == 1000 arms it
+        timeframes=("1d",),
+    )
+    assert rows[0].armed is True
+    assert rows[0].passed is True
+
+
+def test_btc_eth_aggregates_require_both_coins_in_scope():
+    summaries = [
+        _summary_inst("BTC/USDT", "1h", 2160, 1),
+        _summary_inst("ETH/USDT", "1h", 2160, 2),
+        _summary_inst("BTC/USDT", "1d", 90, 1),
+    ]
+    # 1d has BTC only in these summaries, so it is omitted, not half-pooled.
+    assert btc_eth_aggregates(summaries) == {"1h": (3, 4320)}
+
+
+def test_calm_format_prints_counts_beside_every_percentage():
+    summaries = [
+        _summary_inst("BTC/USDT", "1h", 2160, 1),
+        _summary_inst("ETH/USDT", "1h", 2160, 2),
+        _summary_inst("BTC/USDT", "1d", 90, 1),
+        _summary_inst("ETH/USDT", "1d", 90, 0),
+    ]
+    gate_rows = evaluate_calm_gate(
+        {"1h": (1808, 210228), "1d": (97, 8748)},
+        timeframe_aggregates(summaries),
+        timeframes=("1h", "1d"),
+    )
+    text = format_calm_check(
+        window_start=T0,
+        window_end=T0.replace(day=2),
+        coins=["BTC", "ETH"],
+        scope_label="explicit --coins",
+        timeframes=("1h", "1d"),
+        expected_universe="synthetic test universe",
+        gate_rows=gate_rows,
+        summaries=summaries,
+    )
+    # Counts always beside percentages; legacy limit and armed status shown.
+    assert "flagged=3 compared=4320 rate=0.0694%" in text
+    assert "expected flagged=1808 compared=210228 rate=0.8600%" in text
+    assert "legacy_limit=<0.1000%" in text
+    assert "ETH ETH/USDT 1h flagged=2 compared=2160 rate=0.0926%" in text
+    assert "BTC+ETH 1h flagged=3 compared=4320 rate=0.0694%" in text
+    assert "INFORMATIONAL gate not armed: compared=180 < 1000" in text
+
+
+def test_flagged_bar_details_suspect_vs_reference_and_max_pairwise():
+    rows = [
+        _row("binance", T0, instrument="BTC/USDT", timeframe="1d"),
+        _row("bybit", T0, instrument="BTC/USDT", timeframe="1d"),
+        _row("okx", T0, c="101.5", instrument="BTC/USDT", timeframe="1d"),
+    ]
+    _, findings = summarize_comparisons(rows, "binance", VENUES, _tolerances())
+    details = flagged_bar_details(rows, findings, "binance", VENUES)
+    assert len(details) == 1
+    detail = details[0]
+    assert detail.field == "close"
+    assert detail.suspect == "okx"
+    # |101.5 - 100| / 101.5 * 10000, and the same pair is the max pair.
+    assert detail.suspect_vs_reference_bps == Decimal("147.7832512315270935960591133")
+    assert detail.max_pairwise_bps == detail.suspect_vs_reference_bps
+
+
+def test_flagged_bar_details_suspect_is_reference_uses_max_pairwise():
+    rows = [
+        _row("binance", T0, c="98", instrument="BTC/USDT", timeframe="1d"),
+        _row("bybit", T0, instrument="BTC/USDT", timeframe="1d"),
+        _row("okx", T0, instrument="BTC/USDT", timeframe="1d"),
+    ]
+    _, findings = summarize_comparisons(rows, "binance", VENUES, _tolerances())
+    details = flagged_bar_details(rows, findings, "binance", VENUES)
+    assert len(details) == 1
+    detail = details[0]
+    assert detail.suspect == "binance"  # the reference itself is odd one out
+    assert detail.suspect_vs_reference_bps == Decimal(0)  # self-comparison
+    assert detail.max_pairwise_bps == Decimal("200")  # |98-100|/100*10000

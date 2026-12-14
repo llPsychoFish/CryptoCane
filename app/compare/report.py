@@ -36,20 +36,54 @@ from app.configs.thresholds import Thresholds, ToleranceSet
 from app.screener.tables import format_table
 
 __all__ = [
+    "CALM_MARGIN_FACTOR",
+    "CALM_MIN_COMPARED_BARS",
+    "LEGACY_CALM_RATE_LIMIT",
     "CalibrationRate",
+    "CalmGateRow",
     "CoinTimeframeSummary",
     "FieldFinding",
+    "FlaggedBarDetail",
     "OctoberCheck",
+    "btc_eth_aggregates",
     "calibration_exceedance",
+    "calm_gates_pass",
+    "evaluate_calm_gate",
+    "flagged_bar_details",
+    "format_calm_check",
     "load_comparison_rows",
     "october_binance_check",
     "render_disagreement_report",
     "summarize_comparisons",
+    "timeframe_aggregates",
 ]
 
 FIELDS: tuple[str, ...] = ("open", "high", "low", "close")
 _FIELD_INDEX = {field: index for index, field in enumerate(FIELDS)}
 _TIMEFRAMES: tuple[str, ...] = ("1h", "4h", "1d")
+
+# --- D-10(b) calm-window acceptance constants (amended 2026-12-14) -----------
+# These are acceptance constants for the calm-window gate only; they are NOT
+# price tolerances (those come exclusively from the committed thresholds).
+#
+# LEGACY_CALM_RATE_LIMIT is the original D-10(b) bar: below 0.1% of compared
+# bars flagged. It is retained for display ("shown for record") after the
+# human amendment replaced it as the gate: a bar flags when ANY of the four
+# fields exceeds its frozen tolerance, and the per-field tolerances were
+# calibrated at different exceedance rates (high/low looser by design), so
+# the bar-level union rate implied by the calibration itself is well above
+# 0.1%. The amended gate therefore compares the observed calm-window rate
+# with CALM_MARGIN_FACTOR x the calibration-implied bar rate (computed live
+# from stored rows, never hard-coded). The factor 2 follows the 02-07
+# tripwire-2 precedent (observed pairwise rate within a modest factor,
+# default 2x either way, of the exact calibration benchmark).
+LEGACY_CALM_RATE_LIMIT = 0.001  # 0.1% — original D-10(b) limit, record only
+CALM_MARGIN_FACTOR = 2.0
+# Armed-gate rule: a timeframe gates only where the observed compared-bar
+# count reaches this many bars. Below it the smallest non-zero rate is one
+# bar over a tiny denominator (at n=180 the 0.1% legacy limit allows 0.18
+# bars), so the row is informational and never decides the exit code.
+CALM_MIN_COMPARED_BARS = 1000
 
 
 @dataclass(frozen=True)
@@ -89,6 +123,48 @@ class CalibrationRate:
     samples: int
     exceeded: int
     fraction: float
+
+
+@dataclass(frozen=True)
+class CalmGateRow:
+    """One timeframe's expected-vs-observed calm-gate verdict.
+
+    ``passed`` is ``True``/``False`` only when the gate is armed
+    (``observed_compared >= CALM_MIN_COMPARED_BARS``); an unarmed row carries
+    ``passed=None`` and never decides the exit code.
+    """
+
+    timeframe: str
+    expected_flagged: int
+    expected_compared: int
+    expected_rate: float
+    observed_flagged: int
+    observed_compared: int
+    observed_rate: float
+    threshold_rate: float  # expected_rate * CALM_MARGIN_FACTOR
+    armed: bool
+    passed: bool | None
+
+
+@dataclass(frozen=True)
+class FlaggedBarDetail:
+    """One flagged field at one bar, with measured divergence magnitudes.
+
+    ``suspect_vs_reference_bps`` is ``bps_diff`` between the suspect venue and
+    the committed reference for that field (``None`` when no suspect was
+    named; ``0`` by construction when the suspect *is* the reference, in
+    which case ``max_pairwise_bps`` is the operative magnitude).
+    """
+
+    instrument: str
+    timeframe: str
+    open_time: datetime
+    field: str
+    verdict: str
+    suspect: str | None
+    reference: str
+    suspect_vs_reference_bps: Decimal | None
+    max_pairwise_bps: Decimal
 
 
 @dataclass(frozen=True)
@@ -235,6 +311,304 @@ def summarize_comparisons(
 
     findings.sort(key=lambda item: (item.timeframe, item.open_time, item.instrument, item.field))
     return summaries, findings
+
+
+def timeframe_aggregates(
+    summaries: Sequence[CoinTimeframeSummary],
+) -> dict[str, tuple[int, int]]:
+    """Sum ``(flagged, compared)`` per timeframe — pooling is sum over sum.
+
+    Pooling must never be a mean of per-coin rates: a coin with 90 daily bars
+    and a coin with 2160 hourly bars would otherwise weigh equally, and one
+    flagged daily bar would read as 1.1% for its coin while vanishing in the
+    pooled denominator. Counts are summed first, rates derived after.
+    """
+    aggregates: dict[str, tuple[int, int]] = {}
+    for item in summaries:
+        flagged, compared = aggregates.get(item.timeframe, (0, 0))
+        aggregates[item.timeframe] = (
+            flagged + item.disagreements,
+            compared + item.compared_bars,
+        )
+    return aggregates
+
+
+def btc_eth_aggregates(
+    summaries: Sequence[CoinTimeframeSummary],
+) -> dict[str, tuple[int, int]]:
+    """BTC+ETH subset aggregates per timeframe, only where both are in scope.
+
+    Derived from the observed summaries already computed for the run scope —
+    no extra reads. A timeframe appears only when both ``BTC/USDT`` and
+    ``ETH/USDT`` summaries are present for it.
+    """
+    aggregates: dict[str, tuple[int, int]] = {}
+    present: dict[str, set[str]] = {}
+    for item in summaries:
+        if item.instrument not in ("BTC/USDT", "ETH/USDT"):
+            continue
+        present.setdefault(item.timeframe, set()).add(item.instrument)
+        flagged, compared = aggregates.get(item.timeframe, (0, 0))
+        aggregates[item.timeframe] = (
+            flagged + item.disagreements,
+            compared + item.compared_bars,
+        )
+    return {
+        timeframe: totals
+        for timeframe, totals in aggregates.items()
+        if present.get(timeframe) == {"BTC/USDT", "ETH/USDT"}
+    }
+
+
+def evaluate_calm_gate(
+    expected: Mapping[str, tuple[int, int]],
+    observed: Mapping[str, tuple[int, int]],
+    *,
+    timeframes: Sequence[str] | None = None,
+) -> list[CalmGateRow]:
+    """Decide the amended D-10(b) gate per timeframe from pooled counts.
+
+    ``expected`` and ``observed`` map timeframe -> ``(flagged, compared)``
+    pooled sum/sum counts (see :func:`timeframe_aggregates`). The threshold
+    is ``expected_rate * CALM_MARGIN_FACTOR``; an armed timeframe passes when
+    ``observed_rate <= threshold``. A timeframe is armed only where the
+    observed compared count reaches ``CALM_MIN_COMPARED_BARS`` — unarmed rows
+    are informational (``passed=None``) and never gate.
+    """
+    if timeframes is None:
+        ordered = [tf for tf in _TIMEFRAMES if tf in observed]
+        ordered += sorted(set(observed) - set(_TIMEFRAMES))
+    else:
+        ordered = list(timeframes)
+
+    rows: list[CalmGateRow] = []
+    for timeframe in ordered:
+        exp_flagged, exp_compared = expected.get(timeframe, (0, 0))
+        obs_flagged, obs_compared = observed.get(timeframe, (0, 0))
+        expected_rate = exp_flagged / exp_compared if exp_compared else 0.0
+        observed_rate = obs_flagged / obs_compared if obs_compared else 0.0
+        threshold = expected_rate * CALM_MARGIN_FACTOR
+        armed = obs_compared >= CALM_MIN_COMPARED_BARS
+        rows.append(
+            CalmGateRow(
+                timeframe=timeframe,
+                expected_flagged=exp_flagged,
+                expected_compared=exp_compared,
+                expected_rate=expected_rate,
+                observed_flagged=obs_flagged,
+                observed_compared=obs_compared,
+                observed_rate=observed_rate,
+                threshold_rate=threshold,
+                armed=armed,
+                passed=(observed_rate <= threshold) if armed else None,
+            )
+        )
+    return rows
+
+
+def calm_gates_pass(rows: Sequence[CalmGateRow]) -> bool:
+    """True when no armed timeframe failed (informational rows never fail)."""
+    return all(row.passed is not False for row in rows)
+
+
+def flagged_bar_details(
+    rows: Sequence[BarRow],
+    findings: Sequence[FieldFinding],
+    reference: str,
+    venues: tuple[str, ...],
+) -> list[FlaggedBarDetail]:
+    """Attach measured bps magnitudes to findings via the aligned bars.
+
+    ``suspect_vs_reference_bps`` is ``bps_diff`` between the suspect venue and
+    the committed reference for the finding's field (``None`` when no suspect
+    was named; ``0`` by construction when the suspect is the reference).
+    ``max_pairwise_bps`` is the largest pairwise ``bps_diff`` for that field
+    at that bar — the operative magnitude in the suspect-is-reference case.
+    """
+    bars = {
+        (bar.instrument, bar.timeframe, bar.open_time): bar
+        for bar in align_rows(list(rows), venues)
+    }
+    details: list[FlaggedBarDetail] = []
+    for finding in findings:
+        bar = bars.get((finding.instrument, finding.timeframe, finding.open_time))
+        if bar is None:
+            continue
+        index = _FIELD_INDEX[finding.field]
+        present = sorted(venue for venue in venues if venue in bar.prices)
+        max_pairwise = Decimal(0)
+        for left, right in combinations(present, 2):
+            diff = bps_diff(bar.prices[left][index], bar.prices[right][index])
+            if diff > max_pairwise:
+                max_pairwise = diff
+        if (
+            finding.suspect is not None
+            and finding.suspect in bar.prices
+            and reference in bar.prices
+        ):
+            suspect_vs_reference: Decimal | None = bps_diff(
+                bar.prices[finding.suspect][index], bar.prices[reference][index]
+            )
+        else:
+            suspect_vs_reference = None
+        details.append(
+            FlaggedBarDetail(
+                instrument=finding.instrument,
+                timeframe=finding.timeframe,
+                open_time=finding.open_time,
+                field=finding.field,
+                verdict=finding.verdict,
+                suspect=finding.suspect,
+                reference=reference,
+                suspect_vs_reference_bps=suspect_vs_reference,
+                max_pairwise_bps=max_pairwise,
+            )
+        )
+    details.sort(key=lambda d: (d.open_time, d.instrument, d.timeframe, d.field))
+    return details
+
+
+def format_calm_check(
+    *,
+    window_start: datetime,
+    window_end: datetime,
+    coins: Sequence[str],
+    scope_label: str,
+    timeframes: Sequence[str],
+    expected_universe: str,
+    gate_rows: Sequence[CalmGateRow],
+    summaries: Sequence[CoinTimeframeSummary],
+    flagged_1d: Sequence[FlaggedBarDetail] = (),
+    skipped: Sequence[str] = (),
+    fingerprint: str = "",
+) -> str:
+    """Render the read-only calm-check output.
+
+    Every percentage is printed with its flagged and compared counts beside
+    it — never a percentage alone — because at small denominators one bar
+    moves the rate by more than the legacy limit (2/2160 passes the legacy
+    0.1% bar; 3/2160 fails it).
+    """
+    lines: list[str] = [
+        "compare --check-calm (D-10(b) amended calm-window gate, read-only)",
+        f"window: {window_start.isoformat()} .. {window_end.isoformat()}"
+        " (until exclusive)",
+        f"coins (observed scope): {','.join(coins)} [{scope_label}]",
+        f"timeframes: {','.join(timeframes)}",
+        f"expected (calibration) universe: {expected_universe}",
+    ]
+    if fingerprint:
+        lines.append(f"config_fingerprint: {fingerprint}")
+    lines += [
+        f"legacy_limit=<{_pct(LEGACY_CALM_RATE_LIMIT)}"
+        f" (original D-10(b) 0.1% bar, shown for record; amended gate below)",
+        f"amended_gate: observed_rate <= expected_rate x {CALM_MARGIN_FACTOR:g},"
+        f" armed only where compared >= {CALM_MIN_COMPARED_BARS}",
+        "",
+        "gate by timeframe:",
+    ]
+    for row in gate_rows:
+        if row.armed:
+            verdict = "PASS" if row.passed else "FAIL"
+            status = f"armed verdict={verdict}"
+        else:
+            status = (
+                f"INFORMATIONAL gate not armed: compared={row.observed_compared}"
+                f" < {CALM_MIN_COMPARED_BARS}"
+            )
+        lines.append(
+            f"{row.timeframe} {status}"
+            f" flagged={row.observed_flagged} compared={row.observed_compared}"
+            f" rate={_pct(row.observed_rate)}"
+            f" threshold={_pct(row.threshold_rate)}"
+            f" (expected flagged={row.expected_flagged}"
+            f" compared={row.expected_compared} rate={_pct(row.expected_rate)}"
+            f" x{CALM_MARGIN_FACTOR:g})"
+            f" legacy_limit=<{_pct(LEGACY_CALM_RATE_LIMIT)}"
+        )
+    lines.append(
+        "overall: PASS (all armed gates pass)"
+        if calm_gates_pass(gate_rows)
+        else "overall: FAIL (an armed gate exceeded its amended threshold)"
+    )
+    lines += ["", "observed by coin:"]
+    for item in sorted(summaries, key=lambda s: (s.instrument, s.timeframe)):
+        coin = item.instrument.split("/")[0]
+        rate = item.disagreements / item.compared_bars if item.compared_bars else 0.0
+        suspect_text = ",".join(
+            f"{venue}:{count}" for venue, count in item.suspects.items() if count
+        ) or "-"
+        field_text = ",".join(
+            f"{field}:{count}" for field, count in item.field_disagreements.items() if count
+        ) or "-"
+        gap_total = sum(item.gaps.values())
+        lines.append(
+            f"{coin} {item.instrument} {item.timeframe}"
+            f" flagged={item.disagreements} compared={item.compared_bars}"
+            f" rate={_pct(rate)} gaps={gap_total}"
+            f" suspects={suspect_text} fields={field_text}"
+        )
+
+    lines += [
+        "",
+        "BTC+ETH informational (subset of the observed scope; printed only"
+        " where both BTC and ETH are in scope):",
+    ]
+    subset = btc_eth_aggregates(summaries)
+    subset_lines = [
+        f"BTC+ETH {timeframe} flagged={subset[timeframe][0]}"
+        f" compared={subset[timeframe][1]}"
+        f" rate={_pct(subset[timeframe][0] / subset[timeframe][1] if subset[timeframe][1] else 0.0)}"
+        f" legacy_limit=<{_pct(LEGACY_CALM_RATE_LIMIT)}"
+        for timeframe in timeframes
+        if timeframe in subset
+    ]
+    lines += subset_lines or [
+        "BTC+ETH informational: skipped (BTC and ETH not both in scope)"
+    ]
+
+    grouped: dict[tuple[str, datetime], list[FlaggedBarDetail]] = {}
+    for detail in flagged_1d:
+        grouped.setdefault((detail.instrument, detail.open_time), []).append(detail)
+    lines += [
+        "",
+        f"flagged 1d bars in observed scope ({len(grouped)} bars):",
+        "magnitude: suspect_vs_reference is bps_diff(suspect, reference) for"
+        " the field; max_pairwise is the largest pairwise bps_diff for that"
+        " field at that bar (operative when suspect is the reference).",
+    ]
+    if not grouped:
+        lines.append("none")
+    else:
+        for (instrument, open_time), items in sorted(grouped.items()):
+            suspects = sorted({item.suspect for item in items if item.suspect is not None})
+            references = sorted({item.reference for item in items})
+            field_parts = []
+            for item in items:
+                vs_ref = (
+                    f"{item.suspect_vs_reference_bps:.4f}"
+                    if item.suspect_vs_reference_bps is not None
+                    else "n/a"
+                )
+                field_parts.append(
+                    f"{item.field}(suspect_vs_reference={vs_ref} bps,"
+                    f" max_pairwise={item.max_pairwise_bps:.4f} bps)"
+                )
+            lines.append(
+                f"- {instrument} {open_time.isoformat()}"
+                f" suspect={','.join(suspects) if suspects else 'no-blame'}"
+                f" reference={','.join(references)}"
+                f" fields: {', '.join(field_parts)}"
+            )
+
+    for note in skipped:
+        lines.append(f"skipped — {note}")
+    lines += [
+        "",
+        "check-calm: read-only check; no report file written"
+        " (check mode never writes, with or without --no-write)",
+    ]
+    return "\n".join(lines)
 
 
 def calibration_exceedance(
