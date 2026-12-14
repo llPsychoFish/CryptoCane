@@ -26,7 +26,7 @@ from app.configs.thresholds import load_thresholds
 from app.configs.universe import load_universe
 
 LAUNCH = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"]
-CANDIDATES = ["LINK", "LTC", "AVAX", "SUI", "TON"]
+CANDIDATES = ["LINK", "LTC", "AVAX", "SUI"]
 
 
 def _entry(

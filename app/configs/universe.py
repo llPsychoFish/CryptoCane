@@ -18,7 +18,13 @@ __all__ = ["CoinEntry", "CoinUniverse", "load_universe"]
 
 # The frozen launch set (Phase 1 seed) and candidate set (Phase 2 research).
 LAUNCH_COINS = frozenset({"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"})
-CANDIDATE_COINS = frozenset({"LINK", "LTC", "AVAX", "SUI", "TON"})
+# 2026-12-14: TON retired from candidates — see reports/screener-2026-12-14.md.
+# It was stored on Binance only (fails listed>=2of3), its series ended 2026-06-30
+# after the rename to GRAM (fails fresh<=3d), and its order book returned no
+# readable spread. The seeded TON/USDT instrument and its stored candles remain
+# as the evidence; only universe membership is removed. The validator below is
+# deliberately NOT relaxed — a coin outside these two sets still fails loudly.
+CANDIDATE_COINS = frozenset({"LINK", "LTC", "AVAX", "SUI"})
 
 
 class CoinEntry(BaseModel):

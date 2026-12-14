@@ -4,8 +4,8 @@ Unlike ``test_configs.py`` (which drives the loaders with ``tmp_path`` fixtures 
 prove they reject bad input), this suite reads the **actual repo files** under
 ``config/``. It is the guard that the freeze is internally consistent:
 
-* the universe is 8 launch + candidates, with TON still present for one screener
-  cycle (plan 02-06 task 4 removes it after the first report records the rejection);
+* the universe is 8 launch + 4 candidates (TON retired after the first screener
+  report recorded its measured rejection);
 * every launch coin has exactly one reference entry and every entry names a
   universe coin;
 * the thresholds equal the plan 02-05 proposal's frozen numbers, not a
@@ -40,7 +40,7 @@ _UNIVERSE_PATH = _CONFIG / "coin_universe.toml"
 _THRESHOLDS_PATH = _CONFIG / "screening_thresholds.toml"
 
 _EXPECTED_LAUNCH = {"BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "TRX"}
-_EXPECTED_CANDIDATES_AT_FREEZE = {"LINK", "LTC", "AVAX", "SUI", "TON"}
+_EXPECTED_CANDIDATES = {"LINK", "LTC", "AVAX", "SUI"}
 
 
 def _loaded():
@@ -81,15 +81,14 @@ def test_config_fingerprint_contains_all_three_hashes():
 # --- universe -------------------------------------------------------------
 
 
-def test_universe_has_8_launch_and_5_candidates_at_the_freeze_point():
+def test_universe_has_8_launch_and_4_candidates_after_ton_retirement():
     universe = _loaded().universe
     launch = {c for c, entry in universe.coins.items() if entry.role == "launch"}
     candidates = {c for c, entry in universe.coins.items() if entry.role == "candidate"}
     assert launch == _EXPECTED_LAUNCH
-    assert candidates == _EXPECTED_CANDIDATES_AT_FREEZE
-    assert len(universe.coins) == 13
-    # TON is deliberately still here for the first report; task 4 removes it.
-    assert "TON" in candidates
+    assert candidates == _EXPECTED_CANDIDATES
+    assert len(universe.coins) == 12
+    assert "TON" not in universe.coins
 
 
 def test_universe_constants_match_the_committed_file():
@@ -128,10 +127,14 @@ def test_no_override_is_in_force_at_the_freeze():
         assert entry.exchange == entry.volume_rule_exchange, coin
 
 
-def test_ton_has_no_reference_entry_because_it_was_unmeasurable():
-    """Single venue + no readable book => a note, never a placeholder row."""
+def test_ton_is_absent_from_universe_and_reference_map():
+    """TON was retired after the report recorded its measured rejection.
+
+    The stored candle series and the seeded instrument stay in place; only
+    universe membership and the (already absent) reference entry are gone.
+    """
     loaded = _loaded()
-    assert "TON" in loaded.universe.coins
+    assert "TON" not in loaded.universe.coins
     assert "TON" not in loaded.reference.coins
 
 

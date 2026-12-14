@@ -9,9 +9,11 @@
 # This file is committed by hand and is never written by a command. Changing it
 # changes what the screener ranks, so the change belongs in a reviewed commit.
 #
-# 2026-12-14: TON is still listed here as a candidate for exactly one screener
-# cycle so the first dated report records its measured rejection. It is removed
-# by plan 02-06 task 4, after that report exists.
+# 2026-12-14: TON was retired from the candidate set after the first screener
+# report recorded its measured rejection (reports/screener-2026-12-14.md): stored
+# on Binance only (1 venue), series ended 2026-06-30 after the rename to GRAM
+# (162 days stale), no readable order book. The seeded TON/USDT instrument and
+# its stored candles are kept as the evidence; only this file dropped the coin.
 
 [coins.BTC]
 role = "launch"
@@ -47,7 +49,4 @@ role = "candidate"
 role = "candidate"
 
 [coins.SUI]
-role = "candidate"
-
-[coins.TON]
 role = "candidate"
