@@ -510,14 +510,21 @@ async def _pairwise_samples(
 
 
 async def _calibrate(args: argparse.Namespace) -> int:
-    """Measure the backfilled data and emit a dated threshold proposal (D-09/D-11)."""
+    """Measure the backfilled data and emit a dated threshold proposal (D-09/D-11).
+
+    Venue eligibility is decided on the worst-case stored completeness across
+    every timeframe a venue serves (1h/4h/1d) — a missing timeframe makes the
+    venue ineligible, the same rule reference selection applies.
+    """
     from app.ingest.adapters import fetch_quote_volume, get_adapter
     from app.ingest.book import fetch_spread_snapshot
     from app.screener.calibrate import (
         LAUNCH_COINS,
         CoinCalibrationInput,
+        launch_eligibility_rows,
         propose_thresholds,
         render_proposal,
+        series_by_coin_venue,
         write_proposal_report,
     )
     from app.screener.metrics import load_completeness
@@ -542,14 +549,9 @@ async def _calibrate(args: argparse.Namespace) -> int:
         print("calibrate: no stored candles to calibrate from — run `backfill` first")
         return EXIT_OTHER_ERROR
 
-    # One completeness per (coin, venue): prefer the 1h series for the >=99% gate.
-    metric_by_key = {}
-    for series in completeness:
-        if series.bars == 0:
-            continue
-        key = (series.instrument.split("/")[0], series.exchange)
-        if key not in metric_by_key or series.timeframe == "1h":
-            metric_by_key[key] = series
+    # Every stored timeframe per (coin, venue): eligibility is the worst case
+    # across 1h/4h/1d, so collapsing to one preferred series is how CR-01 happened.
+    series_by_key = series_by_coin_venue(completeness)
 
     listed_by_coin: dict[str, set[str]] = {}
     last_bar_by_coin: dict[str, datetime] = {}
@@ -607,10 +609,10 @@ async def _calibrate(args: argparse.Namespace) -> int:
         volumes = {}
         spreads: dict[str, Decimal | None] = {}
         for venue in venues:
-            metrics = metric_by_key.get((coin, venue))
-            if metrics is None:
+            series = series_by_key.get((coin, venue))
+            if series is None:
                 continue
-            venue_metrics[venue] = metrics
+            venue_metrics[venue] = series
             entry = measured.get((coin, venue), {"volume": None, "spread": None})
             if entry["volume"] is not None:
                 volumes[venue] = entry["volume"]
@@ -747,6 +749,18 @@ async def _calibrate(args: argparse.Namespace) -> int:
                 for row in coin_rows
             ],
             ["l", "l", "r", "r", "r", "l", "l"],
+        )
+    )
+    print()
+    print("calibration eligibility (worst-case completeness across 1h/4h/1d):")
+    print(
+        format_table(
+            ["coin", "venue", "completeness_pct", "eligible"],
+            [
+                [coin, venue, str(completeness_pct), "yes" if eligible else "no"]
+                for coin, venue, completeness_pct, eligible in launch_eligibility_rows(coin_inputs)
+            ],
+            ["l", "l", "r", "l"],
         )
     )
 
