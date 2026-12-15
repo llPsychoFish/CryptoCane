@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 Phase: 3 — Live Streaming, Gap Repair & Health Alerts
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-14 — Phase 2 complete, transitioned to Phase 3
+Last activity: 2026-12-15 — closed CR-01/CR-02 (quick 261215-eew); Phase 3 ready to discuss
 
 Progress: [████████████████████] 10/10 plans (100%)
 
@@ -131,6 +131,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261209-g8u | Add scripts/init-env.sh (random hex passwords) and README quickstart | 2026-12-09 | 6bd7a90 | [261209-g8u-add-scripts-init-env-sh-that-copies-env-](./quick/261209-g8u-add-scripts-init-env-sh-that-copies-env-/) |
+| 261215-eew | Fix CR-01 calibration eligibility grain and CR-02 override bypass crash | 2026-12-15 | 386a26f | [261215-eew-fix-cr-01-calibration-eligibility-grain-](./quick/261215-eew-fix-cr-01-calibration-eligibility-grain-/) |
 
 ### Verification Log
 
