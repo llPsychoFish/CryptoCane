@@ -179,6 +179,45 @@ def test_build_reference_entries_rejects_an_unmeasured_override_venue():
         )
 
 
+def test_build_reference_entries_notes_an_ineligible_override_instead_of_raising():
+    """CR-02: an override to a measured-but-sub-99 venue yields a note, no entry."""
+    measurements = {
+        "BTC": {
+            "binance": _m("binance", pct="100", volume="500", spread="0.5"),
+            "bybit": _m("bybit", pct="98", volume="1000", spread="0.1"),
+        }
+    }
+
+    entries, notes = build_reference_entries(
+        measurements,
+        date(2026, 12, 14),
+        overrides={"BTC": ("bybit", "human prefers bybit")},
+    )
+
+    assert entries == {}
+    assert any("BTC" in note and "bybit" in note and "99" in note for note in notes)
+
+
+def test_build_reference_entries_accepts_an_eligible_override_and_records_the_rule_winner():
+    """An override that clears the gate still widens nothing: the winner is recorded."""
+    measurements = {
+        "BTC": {
+            "binance": _m("binance", pct="100", volume="500", spread="0.5"),
+            "bybit": _m("bybit", pct="99.5", volume="100", spread="0.1"),
+        }
+    }
+
+    entries, _ = build_reference_entries(
+        measurements,
+        date(2026, 12, 14),
+        overrides={"BTC": ("bybit", "human prefers bybit")},
+    )
+
+    assert entries["BTC"].exchange == "bybit"
+    assert entries["BTC"].volume_rule_exchange == "binance"
+    assert entries["BTC"].override_reason == "human prefers bybit"
+
+
 # --- concentration_report ---------------------------------------------------
 
 
