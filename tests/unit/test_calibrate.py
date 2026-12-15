@@ -15,29 +15,65 @@ import pytest
 
 from app.configs.thresholds import Thresholds
 from app.screener.calibrate import (
+    ELIGIBILITY_PCT,
     LAUNCH_COINS,
     CoinCalibrationInput,
     _percentile,
+    launch_eligibility_rows,
     propose_thresholds,
     render_proposal,
+    series_by_coin_venue,
+    venue_completeness,
     write_proposal_report,
 )
-from app.screener.metrics import completeness_from_bounds
+from app.screener.metrics import Completeness, completeness_from_bounds
 from app.screener.tables import format_table
 
 _T0 = datetime(2024, 1, 1, tzinfo=UTC)
 _VENUES = ("binance", "bybit", "okx")
+_TIMEFRAMES = ("1h", "4h", "1d")
+
+# A 100%-complete window per timeframe. ``expected_bars = span // interval + 1``,
+# so 23h of 1h bars needs 24, 1 day of 4h bars needs 7 (6 bars = 85.71%), and 6
+# days of 1d bars needs 7.
+_WINDOWS = {
+    "1h": (timedelta(hours=23), 24),
+    "4h": (timedelta(days=1), 7),
+    "1d": (timedelta(days=6), 7),
+}
 
 
-def _full_completeness(name: str, venue: str):
+def _series(name: str, venue: str, timeframe: str, bars: int | None = None) -> Completeness:
+    """One stored series for a (coin, venue, timeframe); default is 100% complete."""
+    span, full_bars = _WINDOWS[timeframe]
     return completeness_from_bounds(
-        24,
+        full_bars if bars is None else bars,
         _T0,
-        _T0 + timedelta(hours=23),
-        "1h",
+        _T0 + span,
+        timeframe,
         exchange=venue,
         instrument=f"{name}/USDT",
     )
+
+
+def _row(name: str, venue: str, timeframe: str, pct: str, bars: int = 100) -> Completeness:
+    """A literal Completeness so a percentage is exact rather than bar-derived."""
+    return Completeness(
+        exchange=venue,
+        instrument=f"{name}/USDT",
+        timeframe=timeframe,
+        bars=bars,
+        first_bar=_T0,
+        last_bar=_T0,
+        expected_bars=bars,
+        completeness_pct=Decimal(pct),
+        history_days=365,
+    )
+
+
+def _full_completeness(name: str, venue: str) -> list[Completeness]:
+    """All three timeframes at 100% for one (coin, venue)."""
+    return [_series(name, venue, timeframe) for timeframe in _TIMEFRAMES]
 
 
 def _coin(
@@ -52,6 +88,24 @@ def _coin(
         venue_metrics={venue: _full_completeness(name, venue) for venue in _VENUES},
         quote_volume_30d={venue: Decimal(str(volume)) for venue in _VENUES},
         spread_bps={venue: Decimal(str(spread)) for venue in _VENUES},
+    )
+
+
+def _custom_coin(
+    name: str,
+    role: str,
+    *,
+    volumes: dict[str, str],
+    spreads: dict[str, str],
+    series: dict[str, list[Completeness]],
+) -> CoinCalibrationInput:
+    """A coin whose per-venue volumes, spreads and stored series are given outright."""
+    return CoinCalibrationInput(
+        coin=name,
+        role=role,
+        venue_metrics=series,
+        quote_volume_30d={venue: Decimal(value) for venue, value in volumes.items()},
+        spread_bps={venue: Decimal(value) for venue, value in spreads.items()},
     )
 
 
@@ -140,6 +194,166 @@ def test_missing_launch_coin_raises_naming_it():
 def test_empty_comparison_sample_raises():
     with pytest.raises(ValueError, match="empty comparison sample"):
         propose_thresholds(_launch_coins(), _pairwise(close=[]), date(2026, 12, 10), "abc1234")
+
+
+# --- CR-01: eligibility is the worst case across 1h/4h/1d --------------------
+
+
+def test_shared_eligibility_constant_is_the_documented_99_percent():
+    assert ELIGIBILITY_PCT == Decimal("99")
+
+
+def _launch_coins_by_name() -> dict[str, CoinCalibrationInput]:
+    return {coin.coin: coin for coin in _launch_coins()}
+
+
+def _ordered(coins: dict[str, CoinCalibrationInput]) -> list[CoinCalibrationInput]:
+    return [coins[name] for name in LAUNCH_COINS]
+
+
+def test_gappy_timeframe_excludes_a_higher_volume_venue():
+    """CR-01: 100% on 1h but gappy on 4h must not let a venue set the volume floor."""
+    coins = _launch_coins_by_name()
+    coins["BTC"] = _custom_coin(
+        "BTC",
+        "launch",
+        volumes={"binance": "100", "bybit": "900"},
+        spreads={"binance": "1", "bybit": "1"},
+        series={
+            "binance": _full_completeness("BTC", "binance"),
+            # bybit has the highest volume but its 4h series is 6/7 bars = 85.71%.
+            "bybit": [
+                _series("BTC", "bybit", "1h"),
+                _series("BTC", "bybit", "4h", bars=6),
+                _series("BTC", "bybit", "1d"),
+            ],
+        },
+    )
+
+    proposal = propose_thresholds(_ordered(coins), _pairwise(), date(2026, 12, 10), "abc1234")
+
+    assert dict(proposal.volume_distribution)["BTC"] == Decimal("100")
+    assert venue_completeness(coins["BTC"]) == {
+        "binance": Decimal("100"),
+        "bybit": Decimal("85.71"),
+    }
+
+
+def test_missing_timeframe_excludes_a_higher_volume_venue():
+    """A venue with no 4h series scores 0 and is ineligible, however healthy its 1h."""
+    coins = _launch_coins_by_name()
+    coins["BTC"] = _custom_coin(
+        "BTC",
+        "launch",
+        volumes={"binance": "100", "bybit": "900"},
+        spreads={"binance": "1", "bybit": "1"},
+        series={
+            "binance": _full_completeness("BTC", "binance"),
+            "bybit": [_series("BTC", "bybit", "1h"), _series("BTC", "bybit", "1d")],
+        },
+    )
+
+    proposal = propose_thresholds(_ordered(coins), _pairwise(), date(2026, 12, 10), "abc1234")
+
+    assert dict(proposal.volume_distribution)["BTC"] == Decimal("100")
+    assert venue_completeness(coins["BTC"])["bybit"] == Decimal("0")
+
+
+def test_eligibility_gate_is_inclusive_at_exactly_99():
+    """99.00 is eligible, 98.99 is not — pins both the value and the ``>=`` direction."""
+    coins = _launch_coins_by_name()
+    coins["BTC"] = _custom_coin(
+        "BTC",
+        "launch",
+        volumes={"binance": "100", "bybit": "900"},
+        spreads={"binance": "1", "bybit": "1"},
+        series={
+            "binance": [_row("BTC", "binance", tf, "99.00") for tf in _TIMEFRAMES],
+            "bybit": [_row("BTC", "bybit", tf, "98.99") for tf in _TIMEFRAMES],
+        },
+    )
+
+    proposal = propose_thresholds(_ordered(coins), _pairwise(), date(2026, 12, 10), "abc1234")
+
+    assert dict(proposal.volume_distribution)["BTC"] == Decimal("100")
+    assert venue_completeness(coins["BTC"]) == {
+        "binance": Decimal("99.00"),
+        "bybit": Decimal("98.99"),
+    }
+
+
+def test_all_complete_series_select_the_same_eligible_venues_as_before():
+    """A fully complete series set must leave the frozen floor/cap numbers alone."""
+    proposal = propose_thresholds(_launch_coins(), _pairwise(), date(2026, 12, 10), "abc1234")
+
+    assert proposal.thresholds.volume_floor_usdt == Decimal("200.00")
+    assert proposal.thresholds.spread_cap_bps == Decimal("6.00")
+
+
+# --- series_by_coin_venue ----------------------------------------------------
+
+
+def test_series_by_coin_venue_keeps_every_timeframe_and_drops_zero_bar_rows():
+    series = [
+        _series("BTC", "binance", "1h"),
+        _series("BTC", "binance", "4h"),
+        _series("BTC", "binance", "1d"),
+        _series("BTC", "bybit", "1h", bars=0),
+        _series("BTC", "bybit", "4h"),
+        _series("ETH", "binance", "1h"),
+    ]
+
+    grouped = series_by_coin_venue(series)
+
+    assert set(grouped) == {("BTC", "binance"), ("BTC", "bybit"), ("ETH", "binance")}
+    # Every stored timeframe survives for a key — that is what closes CR-01.
+    assert [row.timeframe for row in grouped[("BTC", "binance")]] == ["1h", "4h", "1d"]
+    # A zero-bar series is indistinguishable from absent, so it is dropped.
+    assert [row.timeframe for row in grouped[("BTC", "bybit")]] == ["4h"]
+
+
+# --- launch_eligibility_rows -------------------------------------------------
+
+
+def test_launch_eligibility_rows_covers_launch_venues_only_and_sorts():
+    rows = launch_eligibility_rows(
+        [
+            _coin("BTC", "launch", volume=500, spread=1),
+            _coin("SUI", "candidate", volume=500, spread=1),
+        ]
+    )
+
+    assert rows == [
+        ("BTC", "binance", Decimal("100"), True),
+        ("BTC", "bybit", Decimal("100"), True),
+        ("BTC", "okx", Decimal("100"), True),
+    ]
+    assert rows == sorted(rows)
+
+
+def test_launch_eligibility_rows_flags_a_gappy_venue_ineligible():
+    coins = _launch_coins_by_name()
+    coins["BTC"] = _custom_coin(
+        "BTC",
+        "launch",
+        volumes={"binance": "100", "bybit": "900"},
+        spreads={"binance": "1", "bybit": "1"},
+        series={
+            "binance": _full_completeness("BTC", "binance"),
+            "bybit": [
+                _series("BTC", "bybit", "1h"),
+                _series("BTC", "bybit", "4h", bars=6),
+                _series("BTC", "bybit", "1d"),
+            ],
+        },
+    )
+
+    rows = launch_eligibility_rows(_ordered(coins))
+    btc_rows = [row for row in rows if row[0] == "BTC"]
+
+    assert ("BTC", "binance", Decimal("100"), True) in btc_rows
+    assert ("BTC", "bybit", Decimal("85.71"), False) in btc_rows
+    assert rows == sorted(rows)
 
 
 # --- format_table ------------------------------------------------------------
