@@ -114,13 +114,13 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Success Criteria** (what must be TRUE):
 
   1. With the ingest worker running, every candle that closes for the supported pairs is stored within one bar interval of closing, checked against the exchange's own kline history over a soak window.
-  2. Killing the WebSocket for roughly two hours and restarting it produces reconnect with backoff and jitter, an automatic backfill, and zero missing candles across the outage window.
+  2. Killing the ingest worker (REST poller) for roughly two hours and restarting it produces catch-up with backoff and jitter, an automatic backfill capped at the 200-bar resume limit, and zero missing candles across the outage window.
   3. Deliberately deleting one stored candle is detected and repaired by the periodic gap sweep with no operator action, and the sweep log names the repaired range.
   4. An `ingest health` view reports last closed candle time and age per stream; stopping a stream raises exactly one Telegram health alert within one sweep cycle, and a repeat event inside the cooldown produces none.
   5. News headlines are stored in a background worker with timestamps and no sentiment scoring, and a query shows continuous coverage over a test window.
 
 **Artifact**: Running `ingest` service, post-kill gap-repair report, `ingest health` view output, Telegram health-alert transcript, headline coverage query.
-**Research**: thorough — `ccxt.pro` partial-candle push behaviour and 4h/1d boundary alignment across Binance, Bybit and OKX are MEDIUM confidence and must be verified empirically with a short capture before relying on close detection; confirm Telegram per-chat rate limits and news-source availability.
+**Research**: thorough — REST polling only (no WebSockets/`ccxt.pro`, D-01); all three venues return the still-forming bar as their newest REST row, the just-closed bar is published within seconds of its boundary so boundary + 60s carries a wide margin, and 4h/1d boundaries are UTC-aligned on Binance, Bybit and OKX through the pinned ccxt; Telegram per-chat limits and the three research-approved RSS sources were verified live.
 **Plans**: TBD
 
 ### Phase 4: Indicators, Strategies & Signal Generation
