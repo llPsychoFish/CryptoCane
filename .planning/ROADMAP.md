@@ -110,6 +110,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Goal**: Live closed candles for every supported pair, with reconnect, automatic gap repair, an ingestion heartbeat that makes silence visible, real Telegram delivery for health events, and headline history accumulating in the background.
 **Depends on**: Phase 2
 **Requirements**: DATA-07, DATA-08, DATA-09, ALERT-02, ALERT-03, OPS-03
+**UI hint**: no
 **Success Criteria** (what must be TRUE):
 
   1. With the ingest worker running, every candle that closes for the supported pairs is stored within one bar interval of closing, checked against the exchange's own kline history over a soak window.
