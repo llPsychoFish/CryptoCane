@@ -24,14 +24,15 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # A credential assignment whose value is a real literal: a key ending in
-# PASSWORD/TOKEN/SECRET/API_KEY, then `=`, then a quoted or bare token of at
-# least four secret-ish characters. The token class deliberately excludes `$`,
-# `{`, `<`, quotes, spaces, `*` and `|`, so `${...}` / `$VAR` / `<...>`
-# references, empty values and `sed` replacement programs such as
+# PASSWORD/TOKEN/SECRET/API_KEY/CHAT_ID/PING_URL, then `=`, then a quoted or
+# bare token of at least four secret-ish characters. The token class deliberately
+# excludes `$`, `{`, `<`, quotes, spaces, `*` and `|`, so `${...}` / `$VAR` /
+# `<...>` references, empty values and `sed` replacement programs such as
 # `s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${PW}|` never match.
+# Character class extended to include `:` `/` `-` for URLs and Telegram bot tokens.
 ASSIGNMENT_RE = (
-    r"(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(PASSWORD|TOKEN|SECRET|API_KEY)"
-    r"[ \t]*=[ \t]*[\"']?[A-Za-z0-9._~+/-]{4,}([\"' \t]|$)"
+    r"(^|[^A-Za-z0-9_])[A-Za-z0-9_]*(PASSWORD|TOKEN|SECRET|API_KEY|CHAT_ID|PING_URL)"
+    r"[ \t]*=[ \t]*[\"']?[A-Za-z0-9._~+/-:-]{4,}([\"' \t]|$)"
 )
 # A DSN whose password segment looks like a literal secret: starts alphanumeric
 # and is at least four characters. `${...}` / `$VAR` / `<...>` / `{...}` do not match.
@@ -63,6 +64,9 @@ def test_env_is_gitignored():
         'API_KEY' + '="abc123def456"',
         "APP_TOKEN" + "='deadbeefcafe'",
         "MY_SECRET" + " = 0f9a8b7c6d",
+        "TELEGRAM_CHAT_ID" + "=123456789",
+        "HEALTHCHECKS_PING_URL" + "=https://hc-ping.com/abcdef123456",
+        "TELEGRAM_BOT_TOKEN" + "=123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
     ],
 )
 def test_assignment_regex_flags_real_literals(line):
@@ -78,6 +82,15 @@ def test_assignment_regex_flags_real_literals(line):
         "OWNER_PASSWORD=<owner-pw>",
         '  -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${POSTGRES_PW}|" \\',
         '  -e "s|^APP_PASSWORD=.*|APP_PASSWORD=${APP_PW}|" "$TMP_FILE"',
+        "TELEGRAM_CHAT_ID=",
+        "TELEGRAM_CHAT_ID=${CHAT_ID}",
+        "TELEGRAM_CHAT_ID=<owner-chat-id>",
+        "HEALTHCHECKS_PING_URL=",
+        "HEALTHCHECKS_PING_URL=${PING_URL}",
+        "HEALTHCHECKS_PING_URL=<https://hc-ping.com/check-uuid>",
+        "TELEGRAM_BOT_TOKEN=",
+        "TELEGRAM_BOT_TOKEN=${BOT_TOKEN}",
+        "TELEGRAM_BOT_TOKEN=<from-@botfather>",
     ],
 )
 def test_assignment_regex_ignores_placeholders_and_sed_programs(line):
@@ -110,3 +123,20 @@ def test_env_example_tracked_and_placeholder_only():
         assert result.returncode == 1, (
             ".env.example contains a real credential value:\n" + result.stdout
         )
+
+
+def test_env_example_placeholders_for_phase3_secrets():
+    """Verify .env.example has angle-bracket placeholders for the three Phase 3 secrets."""
+    content = (REPO_ROOT / ".env.example").read_text()
+    # These exact placeholder lines must be present (from 03-02 plan)
+    assert "TELEGRAM_BOT_TOKEN=<from-@botfather>" in content
+    assert "TELEGRAM_CHAT_ID=<owner-chat-id>" in content
+    assert "HEALTHCHECKS_PING_URL=<https://hc-ping.com/<check-uuid>>" in content
+    # And no real values for these keys
+    for key in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECKS_PING_URL"):
+        for line in content.splitlines():
+            if line.strip().startswith(f"{key}="):
+                value = line.split("=", 1)[1].strip()
+                assert value.startswith("<") and value.endswith(">"), (
+                    f".env.example {key} has non-placeholder value: {value}"
+                )
