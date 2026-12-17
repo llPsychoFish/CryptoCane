@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Completed 03-04-PLAN.md
-last_updated: "2026-12-17T10:48:18.862Z"
+stopped_at: Completed 03-06-PLAN.md
+last_updated: "2026-12-17T18:30:00.000Z"
 last_activity: 2026-12-17
-last_activity_desc: Phase 03 execution started
+last_activity_desc: Phase 03 plan 06 completed
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 14
+  completed_plans: 16
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 5 of 9
+Plan: 6 of 9
 Status: Ready to execute
-Last activity: 2026-12-17 — Phase 03 execution started
+Last activity: 2026-12-17 — Phase 03 plan 06 completed
 
-Progress: [███████░░░] 74%
+Progress: [████████░░] 81%
 
 ## Performance Metrics
 
@@ -70,6 +70,8 @@ Progress: [███████░░░] 74%
 | Phase 03 P02 | 24 | 2 tasks | 4 files |
 | Phase 03 P03 | 8 | 3 tasks | 4 files |
 | Phase 03 P04 | 8 | 2 tasks | 2 files |
+| Phase 03 P05 | 32 | 3 tasks | 4 files |
+| Phase 03 P06 | 45 | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -121,6 +123,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-03: migration 0009 adds stream_state, alert_state, repair_log and headlines plus four SECURITY DEFINER writers (search_path=public,pg_temp, REVOKE ALL FROM PUBLIC, EXECUTE to cryptocane_ingest+cryptocane_app); tables stay SELECT-only, candles/upsert_closed privileges unchanged; DATA-08/DATA-09 left pending for their feature plans (03-04/03-06/03-07/03-09)
 - [Phase ?]: 03-04: gap sweep uses one parameter-bound generate_series anti-join with epoch date_bin alignment and open_time + interval <= now so the still-forming bar is never a hole; repair fetches real bars only and writes through public.upsert_closed, classifies venue_wide_outage vs exchange_side_gap, records unrepairables once after MAX_REPAIR_ATTEMPTS with growing delay, and audit_gaps is the read-only 730-day window; DATA-08 marked complete
 - [Phase ?]: 03-04: repair_gaps skips repair_log slots with bars_still_missing > 0 on later passes (D-06); an already-present fetch increments bars_already_present without re-recording; audit_gaps shares GAP_SQL with no adapter and no writes
+- [Phase ?]: 03-05: RSS headline capture — one terms-reviewed source (Bitcoin Magazine, personal non-commercial v1 only), five dropped (CoinTelegraph, Decrypt, CryptoPanic, CoinDesk, CryptoCompare); automatic drop rules on 3 consecutive 403/429, robots.txt change, takedown request; `evaluate_drop` pure, `SourceHealthTracker` holds state; `Headline` has only url/url_hash/title/published_at/fetched_at (OPS-03)
+- [Phase ?]: 03-06: OVERDUE_GRACE = 10 min module constant (D-10); DEFAULT_COOLDOWN = 1h, DEFAULT_REMINDER = 6h module constants (D-11); venue collapse only when >1 stream in venue all overdue; load_stream_health enumerates full universe from config/coin_universe.toml × 3 venues × 3 timeframes with LEFT JOINs; is_overdue/decide_alerts provably pure (fake clock, hand-built inputs, no I/O)
 
 ### Pending Todos
 
@@ -181,6 +185,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-17T10:47:52.390Z
-Stopped at: Completed 03-04-PLAN.md
+Last session: 2026-12-17T18:30:00.000Z
+Stopped at: Completed 03-06-PLAN.md
 Resume file: None
