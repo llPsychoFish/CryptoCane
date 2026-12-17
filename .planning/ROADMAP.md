@@ -121,12 +121,12 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 **Artifact**: Running `ingest` service, post-kill gap-repair report, `ingest health` view output, Telegram health-alert transcript, headline coverage query.
 **Research**: thorough — REST polling only (no WebSockets/`ccxt.pro`, D-01); all three venues return the still-forming bar as their newest REST row, the just-closed bar is published within seconds of its boundary so boundary + 60s carries a wide margin, and 4h/1d boundaries are UTC-aligned on Binance, Bybit and OKX through the pinned ccxt; Telegram per-chat limits and the three research-approved RSS sources were verified live.
-**Plans**: 3/9 plans executed
+**Plans**: 4/9 plans executed
 
 - [x] 03-01-PLAN.md
 - [x] 03-02-PLAN.md
 - [x] 03-03-PLAN.md
-- [ ] 03-04-PLAN.md
+- [x] 03-04-PLAN.md
 - [ ] 03-05-PLAN.md
 - [ ] 03-06-PLAN.md
 - [ ] 03-07-PLAN.md
@@ -233,7 +233,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 |-------|----------------|--------|-----------|
 | 1. Foundation, Schema & Closed-Candle Invariant | 3/3 | Complete    | 2026-12-08 |
 | 2. Historical Ingest, Screener & Cross-Exchange Validation | 7/7 | Complete    | 2026-12-14 |
-| 3. Live Streaming, Gap Repair & Health Alerts | 3/9 | In Progress|  |
+| 3. Live Streaming, Gap Repair & Health Alerts | 4/9 | In Progress|  |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |
 | 5. Backtester, Walk-Forward & Audit (GATE) | 0/TBD | Not started | - |
 | 6. API, Auth & Dashboard | 0/TBD | Not started | - |

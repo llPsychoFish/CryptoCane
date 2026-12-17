@@ -16,7 +16,7 @@ Requirements for the initial personal release. Each maps to exactly one roadmap 
 - [x] **DATA-05**: System flags coins where candles disagree materially across exchanges
 - [x] **DATA-06**: System records one frozen reference exchange per coin and uses it for signal generation
 - [x] **DATA-07**: System streams live closed candles for all supported pairs with automatic reconnect and backoff
-- [ ] **DATA-08**: System repairs candle gaps after every reconnect and through a periodic sweep
+- [x] **DATA-08**: System repairs candle gaps after every reconnect and through a periodic sweep
 - [ ] **DATA-09**: User can see ingestion health (last closed candle per stream) and receives an alert when a stream stops producing data
 
 ### Indicators & Signals
@@ -136,7 +136,7 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 | DATA-05 | Phase 2 | Complete |
 | DATA-06 | Phase 2 | Complete |
 | DATA-07 | Phase 3 | Complete |
-| DATA-08 | Phase 3 | Pending |
+| DATA-08 | Phase 3 | Complete |
 | DATA-09 | Phase 3 | Pending |
 | SIGNAL-01 | Phase 4 | Pending |
 | SIGNAL-02 | Phase 4 | Pending |

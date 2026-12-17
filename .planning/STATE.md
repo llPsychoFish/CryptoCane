@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Completed 03-03-PLAN.md (Phase 3 state store migration)
-last_updated: "2026-12-17T10:33:31.767Z"
+stopped_at: Completed 03-04-PLAN.md
+last_updated: "2026-12-17T10:48:18.862Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 13
+  completed_plans: 14
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 4 of 9
+Plan: 5 of 9
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 03 execution started
 
-Progress: [███████░░░] 68%
+Progress: [███████░░░] 74%
 
 ## Performance Metrics
 
@@ -69,6 +69,7 @@ Progress: [███████░░░] 68%
 | Phase 03 P01 | 5 | 2 tasks | 4 files |
 | Phase 03 P02 | 24 | 2 tasks | 4 files |
 | Phase 03 P03 | 8 | 3 tasks | 4 files |
+| Phase 03 P04 | 8 | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -118,6 +119,8 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-02: uv.lock committed with only 4 new entries (apscheduler 3.11.3, feedparser 6.0.14, feedparser-sgmllib 2.1.0, tzlocal 5.4.5); httpx==0.29.0 promoted from dev to main deps; no unrelated pin moved (ccxt==4.5.94, pandas>=3.1.2, pytest/ruff unchanged); APScheduler stays on 3.x
 - [Phase ?]: 03-02: Settings.telegram_bot_token/telegram_chat_id/healthchecks_ping_url optional None + alerts_enabled: bool = False from ALERTS_ENABLED (never inferred from token); .env.example placeholders + ALERTS_ENABLED=false (VPS must set true); ALERT-02 left pending until plan 08 delivers the Telegram sender
 - [Phase ?]: 03-03: migration 0009 adds stream_state, alert_state, repair_log and headlines plus four SECURITY DEFINER writers (search_path=public,pg_temp, REVOKE ALL FROM PUBLIC, EXECUTE to cryptocane_ingest+cryptocane_app); tables stay SELECT-only, candles/upsert_closed privileges unchanged; DATA-08/DATA-09 left pending for their feature plans (03-04/03-06/03-07/03-09)
+- [Phase ?]: 03-04: gap sweep uses one parameter-bound generate_series anti-join with epoch date_bin alignment and open_time + interval <= now so the still-forming bar is never a hole; repair fetches real bars only and writes through public.upsert_closed, classifies venue_wide_outage vs exchange_side_gap, records unrepairables once after MAX_REPAIR_ATTEMPTS with growing delay, and audit_gaps is the read-only 730-day window; DATA-08 marked complete
+- [Phase ?]: 03-04: repair_gaps skips repair_log slots with bars_still_missing > 0 on later passes (D-06); an already-present fetch increments bars_already_present without re-recording; audit_gaps shares GAP_SQL with no adapter and no writes
 
 ### Pending Todos
 
@@ -178,6 +181,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-17T10:33:31.739Z
-Stopped at: Completed 03-03-PLAN.md (Phase 3 state store migration)
+Last session: 2026-12-17T10:47:52.390Z
+Stopped at: Completed 03-04-PLAN.md
 Resume file: None
