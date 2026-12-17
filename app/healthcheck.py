@@ -10,6 +10,10 @@ T-01-09).
 The same :func:`probe` backs ``GET /health`` in ``app.main`` so the HTTP surface
 and the container healthcheck cannot disagree.
 
+This module also provides a separate stream-state read for the ``ingest health``
+CLI view (D-15) — it reads the newest ``stream_state`` heartbeat row without
+ever poking the running worker.
+
 Usage:
     python -m app.healthcheck
     HEALTHCHECK_DATABASE_URL=... python -m app.healthcheck
@@ -17,6 +21,8 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -36,7 +42,28 @@ SELECT to_regclass('public.candles') IS NOT NULL AS candles_ok,
        ) AS upsert_ok
 """
 
+# Stream-state heartbeat read for ``ingest health`` (D-15): newest heartbeat row.
+STREAM_HEARTBEAT_SQL = """
+SELECT exchange, instrument, timeframe, last_closed_bar, next_due, status, updated_at
+FROM public.stream_state
+ORDER BY updated_at DESC
+LIMIT 1
+"""
+
 PROBE_TIMEOUT_SECONDS = 3.0
+HEARTBEAT_TIMEOUT_SECONDS = 3.0
+
+
+@dataclass(frozen=True)
+class StreamHeartbeat:
+    """Newest stream_state heartbeat row for the ``ingest health`` view."""
+    exchange: str
+    instrument: str
+    timeframe: str
+    last_closed_bar: datetime | None
+    next_due: datetime
+    status: str
+    updated_at: datetime
 
 
 async def probe(engine: AsyncEngine, timeout: float = PROBE_TIMEOUT_SECONDS) -> bool:
@@ -56,6 +83,36 @@ async def probe(engine: AsyncEngine, timeout: float = PROBE_TIMEOUT_SECONDS) -> 
         return await asyncio.wait_for(_run(), timeout=timeout)
     except Exception:  # noqa: BLE001 - a health probe must never crash its caller
         return False
+
+
+async def read_stream_heartbeat(
+    engine: AsyncEngine, timeout: float = HEARTBEAT_TIMEOUT_SECONDS
+) -> StreamHeartbeat | None:
+    """Read the newest stream_state heartbeat row (D-15).
+
+    Separate from :func:`probe` so the Compose healthcheck and ``GET /health``
+    remain unchanged. Never raises: any failure returns ``None``.
+    """
+
+    async def _run() -> StreamHeartbeat | None:
+        async with engine.connect() as conn:
+            row = (await conn.execute(text(STREAM_HEARTBEAT_SQL))).first()
+            if row is None:
+                return None
+            return StreamHeartbeat(
+                exchange=row[0],
+                instrument=row[1],
+                timeframe=row[2],
+                last_closed_bar=row[3],
+                next_due=row[4],
+                status=row[5],
+                updated_at=row[6],
+            )
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=timeout)
+    except Exception:  # noqa: BLE001 - a health probe must never crash its caller
+        return None
 
 
 def _resolve_dsn() -> str | None:

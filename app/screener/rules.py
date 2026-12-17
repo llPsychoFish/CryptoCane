@@ -30,6 +30,8 @@ from app.configs.thresholds import Thresholds
 from app.domain import to_decimal
 
 __all__ = [
+    "ELIGIBILITY_PCT",
+    "EXPLICIT_ORDER",
     "Admission",
     "CoinMetrics",
     "RuleResult",
@@ -54,7 +56,12 @@ AdmissionStatus = Literal["admitted", "watch", "rejected"]
 # venue name appears in this module; it is never used as a chosen reference.
 EXPLICIT_ORDER: tuple[str, str, str] = ("binance", "bybit", "okx")
 
-_ELIGIBILITY_PCT = Decimal("99")
+# The one runtime source of the 99% eligibility gate, shared by reference
+# selection and threshold calibration. The two pydantic schema fields that keep a
+# literal ``ge=99`` (``Thresholds.completeness_min_pct`` and
+# ``ReferenceEntry.completeness_pct``) cannot import ``app.screener`` — ``app.configs``
+# is the lower layer — so this constant is the runtime truth and those fields mirror it.
+ELIGIBILITY_PCT = Decimal("99")
 _NARROW_BAND = Decimal("0.10")
 # Fixed fact, not a calibrated market parameter: a reference venue that has not
 # closed a daily bar this recently is dead. Deliberately absent from Thresholds.
@@ -230,7 +237,7 @@ def select_reference(
     eligible = [
         candidate
         for candidate in candidates
-        if to_decimal(_field(candidate, "completeness_pct")) >= _ELIGIBILITY_PCT
+        if to_decimal(_field(candidate, "completeness_pct")) >= ELIGIBILITY_PCT
     ]
     if not eligible:
         return None

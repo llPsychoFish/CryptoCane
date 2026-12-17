@@ -15,9 +15,9 @@ Requirements for the initial personal release. Each maps to exactly one roadmap 
 - [x] **DATA-04**: User can view a screener ranking the launch set and Phase 2 candidates by volume, spread and data completeness
 - [x] **DATA-05**: System flags coins where candles disagree materially across exchanges
 - [x] **DATA-06**: System records one frozen reference exchange per coin and uses it for signal generation
-- [ ] **DATA-07**: System streams live closed candles for all supported pairs with automatic reconnect and backoff
-- [ ] **DATA-08**: System repairs candle gaps after every reconnect and through a periodic sweep
-- [ ] **DATA-09**: User can see ingestion health (last closed candle per stream) and receives an alert when a stream stops producing data
+- [x] **DATA-07**: System streams live closed candles for all supported pairs with automatic reconnect and backoff
+- [x] **DATA-08**: System repairs candle gaps after every reconnect and through a periodic sweep
+- [x] **DATA-09**: User can see ingestion health (last closed candle per stream) and receives an alert when a stream stops producing data
 
 ### Indicators & Signals
 
@@ -57,7 +57,7 @@ Requirements for the initial personal release. Each maps to exactly one roadmap 
 
 - [ ] **ALERT-01**: User receives Telegram alerts for new signals
 - [ ] **ALERT-02**: User receives Telegram system-health alerts (stream down, gap detected, stalled job)
-- [ ] **ALERT-03**: Alerts are deduplicated with a cooldown so repeated signals do not spam
+- [x] **ALERT-03**: Alerts are deduplicated with a cooldown so repeated signals do not spam
 
 ### Paper Trading
 
@@ -135,9 +135,9 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 | DATA-04 | Phase 2 | Complete |
 | DATA-05 | Phase 2 | Complete |
 | DATA-06 | Phase 2 | Complete |
-| DATA-07 | Phase 3 | Pending |
-| DATA-08 | Phase 3 | Pending |
-| DATA-09 | Phase 3 | Pending |
+| DATA-07 | Phase 3 | Complete |
+| DATA-08 | Phase 3 | Complete |
+| DATA-09 | Phase 3 | Complete |
 | SIGNAL-01 | Phase 4 | Pending |
 | SIGNAL-02 | Phase 4 | Pending |
 | SIGNAL-03 | Phase 4 | Pending |
@@ -162,7 +162,7 @@ Which phases cover which requirements. Updated at roadmap creation (2026-12-05).
 | AUTH-02 | Phase 6 | Pending |
 | ALERT-01 | Phase 4 | Pending |
 | ALERT-02 | Phase 3 | Pending |
-| ALERT-03 | Phase 3 | Pending |
+| ALERT-03 | Phase 3 | Complete |
 | PAPER-01 | Phase 8 | Pending |
 | PAPER-02 | Phase 8 | Pending |
 | PAPER-03 | Phase 8 | Pending |

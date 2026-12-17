@@ -13,7 +13,9 @@ The decision is the documented D-05 pipeline and nothing else:
 4. the stable ``binance, bybit, okx`` order.
 
 A coin with no eligible venue, or whose winner has no spread reading, gets **no
-entry and a note** — never a fabricated exchange, volume or zero spread.
+entry and a note** — never a fabricated exchange, volume or zero spread. The
+chosen venue (override or volume-rule winner) must itself clear the 99% gate; an
+ineligible override yields a note and no entry rather than a schema exception.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from decimal import Decimal
 
 from app.configs.reference import ReferenceEntry
 from app.screener.metrics import Completeness
-from app.screener.rules import concentration_warning, select_reference
+from app.screener.rules import ELIGIBILITY_PCT, concentration_warning, select_reference
 
 __all__ = [
     "VenueMeasurement",
@@ -99,6 +101,11 @@ def build_reference_entries(
     ``volume_rule_exchange`` so a deliberate override is auditable in the file.
     The reason is never generated here — an override without a written reason is
     not representable.
+
+    The **chosen** venue — override or volume-rule winner — must itself clear the
+    99% gate; failing it yields a note and no entry, never an exception. That
+    keeps the documented eligibility gate non-bypassable while still letting a
+    human override the *volume/spread* decision.
     """
     overrides = overrides or {}
     entries: dict[str, ReferenceEntry] = {}
@@ -113,7 +120,7 @@ def build_reference_entries(
         winner = choose_reference(measurements)
         if winner is None:
             notes.append(
-                f"{coin}: no venue with completeness >= 99% "
+                f"{coin}: no venue with completeness >= {ELIGIBILITY_PCT}% "
                 f"({', '.join(sorted(measurements))}) — no reference"
             )
             continue
@@ -132,6 +139,18 @@ def build_reference_entries(
             reason = override_reason
 
         measurement = measurements[chosen]
+        # Same ELIGIBILITY_PCT that filters select_reference: the two pydantic
+        # schema fields that keep a literal ge=99 (Thresholds.completeness_min_pct
+        # and ReferenceEntry.completeness_pct) cannot import app.screener because
+        # app.configs is the lower layer, so this constant is the runtime source of
+        # truth and those fields are its schema mirror. Re-checking here means a
+        # sub-99 override can never reach ReferenceEntry.
+        if measurement.completeness_pct < ELIGIBILITY_PCT:
+            notes.append(
+                f"{coin}: {chosen} is below the {ELIGIBILITY_PCT}% completeness gate "
+                f"(measured {measurement.completeness_pct}%) — no reference"
+            )
+            continue
         if measurement.spread_bps is None:
             notes.append(
                 f"{coin}: {chosen} returned no readable order book — no reference "

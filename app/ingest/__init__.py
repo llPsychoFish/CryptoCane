@@ -10,7 +10,8 @@ Layout:
 * ``paginate`` — pure, I/O-free cursor planner (unit-testable without network)
 * ``adapters`` — per-venue ccxt client + symbol/page-size knowledge
 * ``backfill`` — the page loop that writes through ``upsert_closed``
+* ``poller`` — pure close detection + due-boundary math, one polled write path
 """
 from __future__ import annotations
 
-__all__ = ["adapters", "backfill", "paginate"]
+__all__ = ["adapters", "backfill", "paginate", "poller"]

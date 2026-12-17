@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Bitcoin Magazine</title>
+    <link>https://bitcoinmagazine.com</link>
+    <description>Trimmed sample fixture mirroring the Bitcoin Magazine CDATA feed shape.</description>
+    <item>
+      <title><![CDATA[Bitcoin Magazine: Mining difficulty hits new high]]></title>
+      <link>https://bitcoinmagazine.com/markets/mining-difficulty-hits-new-high</link>
+      <guid><![CDATA[https://bitcoinmagazine.com/markets/mining-difficulty-hits-new-high]]></guid>
+      <pubDate>Tue, 15 Dec 2026 08:00:00 +0000</pubDate>
+      <dc:creator><![CDATA[Bitcoin Magazine Staff]]></dc:creator>
+      <description><![CDATA[Sample description text that must never be stored.]]></description>
+    </item>
+    <item>
+      <title><![CDATA[Lightning capacity crosses new milestone]]></title>
+      <link>https://bitcoinmagazine.com/technical/lightning-capacity-milestone</link>
+      <guid><![CDATA[https://bitcoinmagazine.com/technical/lightning-capacity-milestone]]></guid>
+      <pubDate>Mon, 14 Dec 2026 16:20:00 +0000</pubDate>
+      <dc:creator><![CDATA[Bitcoin Magazine Staff]]></dc:creator>
+      <description><![CDATA[Second sample description that must never be stored.]]></description>
+    </item>
+    <item>
+      <title><![CDATA[Weekly recap item with no timestamp]]></title>
+      <link>https://bitcoinmagazine.com/weekly/recap-without-timestamp</link>
+      <guid><![CDATA[https://bitcoinmagazine.com/weekly/recap-without-timestamp]]></guid>
+      <dc:creator><![CDATA[Bitcoin Magazine Staff]]></dc:creator>
+      <description><![CDATA[An item with no pubDate must parse to published_at None.]]></description>
+    </item>
+  </channel>
+</rss>

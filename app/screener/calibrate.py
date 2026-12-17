@@ -8,6 +8,10 @@ proposal into a dated Markdown artifact.
 
 The derivations, stated once so the code can be audited against D-11/D-09:
 
+* **venue eligibility** = the worst-case stored completeness across 1h/4h/1d (a
+  missing timeframe scores 0) — the same rule the reference map uses, so the
+  volume floor and spread cap are only ever set by venues that can serve all
+  three timeframes;
 * **volume floor** = the 25th percentile of the launch coins' 30-day USDT quote
   volume on each coin's volume-rule-winning eligible venue (so a typical launch
   coin clears it with headroom, and a structurally illiquid candidate fails);
@@ -30,6 +34,7 @@ Nothing here reads or writes ``config/*.toml`` — the proposal is written to
 from __future__ import annotations
 
 import statistics
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -37,14 +42,19 @@ from pathlib import Path
 
 from app.configs.thresholds import Thresholds, ToleranceSet
 from app.screener.metrics import Completeness
+from app.screener.rules import ELIGIBILITY_PCT
+from app.screener.select import reference_completeness
 from app.screener.tables import format_table
 
 __all__ = [
     "LAUNCH_COINS",
     "CoinCalibrationInput",
     "ThresholdProposal",
+    "launch_eligibility_rows",
     "propose_thresholds",
     "render_proposal",
+    "series_by_coin_venue",
+    "venue_completeness",
     "write_proposal_report",
 ]
 
@@ -57,7 +67,6 @@ _TIMEFRAMES = ("1h", "4h", "1d")
 _FIELD_PERCENTILE = {"close": 99.9, "open": 99.9, "high": 99.5, "low": 99.5}
 _EXTREME_MULTIPLIER = 1.5
 _FLOOR_BPS = 5.0
-_ELIGIBLE_PCT = Decimal("99")
 _COMPLETENESS_MIN = Decimal("99")
 _HISTORY_MIN_DAYS = 365
 _BPS_QUANTUM = Decimal("0.01")
@@ -68,15 +77,18 @@ _USDT_QUANTUM = Decimal("0.01")
 class CoinCalibrationInput:
     """One coin's measured inputs to calibration (all from stored/live data).
 
-    ``venue_metrics`` carries one :class:`Completeness` per listed venue (used
-    for the >=99% eligibility gate); ``quote_volume_30d`` and ``spread_bps`` are
-    keyed by venue. A ``None`` spread means the snapshot failed and never counts
-    as a zero spread.
+    ``venue_metrics`` carries **every** stored timeframe series for a venue, not
+    one preferred series: eligibility is the *worst* case across 1h/4h/1d (a
+    missing timeframe is ineligible, not ignored), matching reference selection.
+    Keeping the full list is what lets the report state which completeness the
+    gate actually used. ``quote_volume_30d`` and ``spread_bps`` are keyed by
+    venue. A ``None`` spread means the snapshot failed and never counts as a zero
+    spread.
     """
 
     coin: str
     role: str  # "launch" | "candidate"
-    venue_metrics: dict[str, Completeness]
+    venue_metrics: dict[str, list[Completeness]]
     quote_volume_30d: dict[str, Decimal]
     spread_bps: dict[str, Decimal | None]
 
@@ -132,11 +144,63 @@ def _usdt(value: float | Decimal) -> Decimal:
 
 
 def _eligible_venues(coin: CoinCalibrationInput) -> list[str]:
+    """Venues whose worst-case 1h/4h/1d completeness clears the shared 99% gate."""
     return [
         venue
-        for venue, metrics in coin.venue_metrics.items()
-        if metrics.completeness_pct >= _ELIGIBLE_PCT
+        for venue, worst in venue_completeness(coin).items()
+        if worst >= ELIGIBILITY_PCT
     ]
+
+
+def venue_completeness(coin: CoinCalibrationInput) -> dict[str, Decimal]:
+    """Each venue's worst-case completeness — the exact number the gate reads.
+
+    Exposed so the printed report cannot describe a different value than the
+    gate applied: both call :func:`reference_completeness`, the same rule
+    reference selection uses (a missing timeframe scores 0).
+    """
+    return {
+        venue: reference_completeness(series) for venue, series in coin.venue_metrics.items()
+    }
+
+
+def series_by_coin_venue(
+    series: Iterable[Completeness],
+) -> dict[tuple[str, str], list[Completeness]]:
+    """Group stored series by ``(coin, venue)``, keeping every timeframe.
+
+    The CLI used to collapse each (coin, venue) to one preferred timeframe — that
+    collapse is precisely how CR-01 let a perfect 1h series mask a missing 4h/1d.
+    Zero-bar rows are dropped: they are indistinguishable from an absent series,
+    and :func:`reference_completeness` already scores an absent one 0.
+    """
+    grouped: dict[tuple[str, str], list[Completeness]] = {}
+    for row in series:
+        if row.bars == 0:
+            continue
+        key = (row.instrument.split("/")[0], row.exchange)
+        grouped.setdefault(key, []).append(row)
+    return grouped
+
+
+def launch_eligibility_rows(
+    coins: Iterable[CoinCalibrationInput],
+) -> list[tuple[str, str, Decimal, bool]]:
+    """One ``(coin, venue, worst_case_pct, eligible)`` row per launch-coin venue.
+
+    The gate reads launch coins only, so candidates are excluded here too. This
+    builder exists so the CLI's printed table cannot be written against a
+    different rule than the gate applies; it is unit-tested. Formatting-free —
+    the CLI renders the strings.
+    """
+    rows: list[tuple[str, str, Decimal, bool]] = []
+    for coin in coins:
+        if coin.role != "launch":
+            continue
+        for venue, worst in venue_completeness(coin).items():
+            rows.append((coin.coin, venue, worst, worst >= ELIGIBILITY_PCT))
+    rows.sort(key=lambda row: (row[0], row[1]))
+    return rows
 
 
 def propose_thresholds(
@@ -162,9 +226,11 @@ def propose_thresholds(
         coin = by_coin[name]
         eligible = _eligible_venues(coin)
         if not eligible:
+            worst = venue_completeness(coin)
+            observed = ", ".join(f"{venue}={worst[venue]}" for venue in sorted(worst))
             raise ValueError(
-                f"{name}: no venue with completeness >= {_ELIGIBLE_PCT}% "
-                f"(eligible venues were {sorted(coin.venue_metrics)})"
+                f"{name}: no venue with completeness >= {ELIGIBILITY_PCT}% "
+                f"(worst-case by venue: {observed})"
             )
 
         with_volume = [venue for venue in eligible if coin.quote_volume_30d.get(venue) is not None]
@@ -248,6 +314,8 @@ def propose_thresholds(
         "(reference-independent)",
         f"close/open = p99.9; high/low = p99.5 x {_EXTREME_MULTIPLIER}; "
         f"floored at {_FLOOR_BPS:.0f} bps with high/low no tighter than close",
+        "eligibility is the worst-case completeness across 1h/4h/1d per venue "
+        "(a missing timeframe scores 0), the same rule the reference map uses",
     ]
 
     return ThresholdProposal(

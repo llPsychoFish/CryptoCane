@@ -110,17 +110,28 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Goal**: Live closed candles for every supported pair, with reconnect, automatic gap repair, an ingestion heartbeat that makes silence visible, real Telegram delivery for health events, and headline history accumulating in the background.
 **Depends on**: Phase 2
 **Requirements**: DATA-07, DATA-08, DATA-09, ALERT-02, ALERT-03, OPS-03
+**UI hint**: no
 **Success Criteria** (what must be TRUE):
 
   1. With the ingest worker running, every candle that closes for the supported pairs is stored within one bar interval of closing, checked against the exchange's own kline history over a soak window.
-  2. Killing the WebSocket for roughly two hours and restarting it produces reconnect with backoff and jitter, an automatic backfill, and zero missing candles across the outage window.
+  2. Killing the ingest worker (REST poller) for roughly two hours and restarting it produces catch-up with backoff and jitter, an automatic backfill capped at the 200-bar resume limit, and zero missing candles across the outage window.
   3. Deliberately deleting one stored candle is detected and repaired by the periodic gap sweep with no operator action, and the sweep log names the repaired range.
   4. An `ingest health` view reports last closed candle time and age per stream; stopping a stream raises exactly one Telegram health alert within one sweep cycle, and a repeat event inside the cooldown produces none.
   5. News headlines are stored in a background worker with timestamps and no sentiment scoring, and a query shows continuous coverage over a test window.
 
 **Artifact**: Running `ingest` service, post-kill gap-repair report, `ingest health` view output, Telegram health-alert transcript, headline coverage query.
-**Research**: thorough — `ccxt.pro` partial-candle push behaviour and 4h/1d boundary alignment across Binance, Bybit and OKX are MEDIUM confidence and must be verified empirically with a short capture before relying on close detection; confirm Telegram per-chat rate limits and news-source availability.
-**Plans**: TBD
+**Research**: thorough — REST polling only (no WebSockets/`ccxt.pro`, D-01); all three venues return the still-forming bar as their newest REST row, the just-closed bar is published within seconds of its boundary so boundary + 60s carries a wide margin, and 4h/1d boundaries are UTC-aligned on Binance, Bybit and OKX through the pinned ccxt; Telegram per-chat limits and the one terms-reviewed RSS source (Bitcoin Magazine) was verified live and approved for personal non-commercial v1 use.
+**Plans**: 9/9 plans executed
+
+- [x] 03-01-PLAN.md
+- [x] 03-02-PLAN.md
+- [x] 03-03-PLAN.md
+- [x] 03-04-PLAN.md
+- [x] 03-05-PLAN.md
+- [x] 03-06-PLAN.md
+- [x] 03-07-PLAN.md
+- [x] 03-08-PLAN.md
+- [x] 03-09-PLAN.md
 
 ### Phase 4: Indicators, Strategies & Signal Generation
 
@@ -222,7 +233,7 @@ Phase 5 is a hard gate: the audit must pass before any paper trading. Phase 7 (d
 |-------|----------------|--------|-----------|
 | 1. Foundation, Schema & Closed-Candle Invariant | 3/3 | Complete    | 2026-12-08 |
 | 2. Historical Ingest, Screener & Cross-Exchange Validation | 7/7 | Complete    | 2026-12-14 |
-| 3. Live Streaming, Gap Repair & Health Alerts | 0/TBD | Not started | - |
+| 3. Live Streaming, Gap Repair & Health Alerts | 9/9 | In Progress|  |
 | 4. Indicators, Strategies & Signal Generation | 0/TBD | Not started | - |
 | 5. Backtester, Walk-Forward & Audit (GATE) | 0/TBD | Not started | - |
 | 6. API, Auth & Dashboard | 0/TBD | Not started | - |

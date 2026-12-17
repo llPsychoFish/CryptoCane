@@ -71,12 +71,17 @@ services:
     environment:
       INGEST_DATABASE_URL: postgresql+asyncpg://cryptocane_ingest:${INGEST_PASSWORD}@postgres:5432/cryptocane
       HEALTHCHECK_DATABASE_URL: postgresql+asyncpg://cryptocane_ingest:${INGEST_PASSWORD}@postgres:5432/cryptocane
+      ALERTS_ENABLED: ${ALERTS_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL}
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck: *db_health
+    restart: unless-stopped
 
   # Scheduled-jobs process (Phase 1: idle heartbeat as the app role).
   jobs:
@@ -86,12 +91,18 @@ services:
     environment:
       APP_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
       HEALTHCHECK_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
+      INGEST_DATABASE_URL: postgresql+asyncpg://cryptocane_ingest:${INGEST_PASSWORD}@postgres:5432/cryptocane
+      ALERTS_ENABLED: ${ALERTS_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL}
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck: *db_health
+    restart: unless-stopped
 
 volumes:
   pgdata:

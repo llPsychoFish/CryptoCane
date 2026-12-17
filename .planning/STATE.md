@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 3
+current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
-status: planning
-stopped_at: Phase 2 complete, ready to plan Phase 3
-last_updated: "2026-12-14T13:03:10.767Z"
-last_activity: 2026-12-14
-last_activity_desc: Phase 2 complete, transitioned to Phase 3
+status: executing
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-12-17T13:12:01.705Z"
+last_activity: 2026-12-17
+last_activity_desc: Phase 03 plan 06 completed
 progress:
-  total_phases: 2
+  total_phases: 3
   completed_phases: 2
-  total_plans: 10
-  completed_plans: 10
+  total_plans: 19
+  completed_plans: 18
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-14)
 
 **Core value:** The backtester must tell the truth — signals must survive realistic fees, slippage, walk-forward testing and a buy-and-hold comparison.
-**Current focus:** Phase 3 — Live Streaming, Gap Repair & Health Alerts
+**Current focus:** Phase 03 — Live Streaming, Gap Repair & Health Alerts
 
 ## Current Position
 
-Phase: 3 — Live Streaming, Gap Repair & Health Alerts
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-14 — Phase 2 complete, transitioned to Phase 3
+Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
+Plan: 8 of 9
+Status: Ready to execute
+Last activity: 2026-12-17 — Phase 03 plan 06 completed
 
-Progress: [████████████████████] 10/10 plans (100%)
+Progress: [████████░░] 81%
 
 ## Performance Metrics
 
@@ -66,6 +66,14 @@ Progress: [████████████████████] 10/10 p
 | Phase 02 P02 | 5 | 3 tasks | 5 files |
 | Phase 02 P04 | 15 | 3 tasks | 8 files |
 | Phase 02 P07 | 45 | 4 tasks | 5 files |
+| Phase 03 P01 | 5 | 2 tasks | 4 files |
+| Phase 03 P02 | 24 | 2 tasks | 4 files |
+| Phase 03 P03 | 8 | 3 tasks | 4 files |
+| Phase 03 P04 | 8 | 2 tasks | 2 files |
+| Phase 03 P05 | 32 | 3 tasks | 4 files |
+| Phase 03 P06 | 45 | 2 tasks | 3 files |
+| Phase 03 P03-07 | 45min | 2 tasks | 5 files |
+| Phase 03 P03-08 | 45 | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -106,6 +114,26 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase 02] 02-07 D-10(b) criterion amendment: the bar-level limit is calibration-implied rate × 2 (expected counted directly from stored rows: 1h 0.8600%, 4h 1.0448%, 1d 1.1088%), armed only where compared bars ≥ 1,000; the legacy 0.1% limit was mis-specified (a bar flags on the union of four per-field tolerances). Frozen tolerances unchanged (`thresholds=5f791921b9fc`); `config/` byte-identical after every run.
 - [Phase 02] 02-07 real-data findings: observed launch-8 rates (1h 84/17280=0.4861%, 4h 28/4320=0.6481%, 1d 4/720=0.5556%) sit below the calibration-implied rates — no comparator defect. The 11 all-12 1d flags are scattered (densest SUI×binance 5/90, no venue on every bar), so no alignment-bug signature; BTC's 2025-07-10 high is a genuine one-off spike-day divergence, not misalignment.
 - [Phase 02] Phase 2 closed with 31/31 STRIDE threats mitigated and verified (`02-SECURITY.md`, threats_open 0); advisory `02-REVIEW.md` still lists 4 Critical / 13 Warning correctness findings to fix with `/gsd-code-review 02 --fix` — they did not block phase completion.
+- [Phase 03] Pre-execution plan/ROADMAP patch (2026-12-16): (1) explicit `ALERTS_ENABLED` (`Settings.alerts_enabled`, default false) — plan 09 startup gate refuses ingest when true and Telegram token/chat is missing/blank or startup test fails; when false logs and `ingest health` print `alerts DISABLED`; plan 07 prints `alerts ENABLED`/`alerts DISABLED`; (2) plan 08 Telegram policy explicit — 429 waits `retry_after` then retries, 5xx and network errors retry with bounded backoff, other 4xx are not retried and logged loudly, failures never crash ingest, one test per branch; (3) plan 05 conditional-GET claim removed (not implemented), only the one terms-reviewed RSS source (Bitcoin Magazine, robots verified, ToS reviewed 2026-12-17 — personal non-commercial v1 only; CoinTelegraph and Decrypt dropped); (4) `.planning/ROADMAP.md` Phase 3 wording corrected to REST polling (no WebSockets/`ccxt.pro`) in this docs commit. Plan 09 kept at 5 tasks, adding `tests/unit/test_ingest_alerts_gate.py` and fake-Telegram `tests/integration/test_worker_fault_e2e.py` (killed stream → exactly one alert → exactly one recovery). Pins held ≥14 days: `APScheduler==3.11.3`, `feedparser==6.0.14`, `httpx==0.29.0`, `ccxt==4.5.94` behind the human-verify gate.
+- [Phase ?]: 03-01: select_closed_bar sorts ascending and collapses duplicate open_time rows (last wins) so newest-first or duplicate exchange rows can never change the selected bar (T-03-01b); adapters.normalize_rows stays the primary guarantee
+- [Phase ?]: 03-01: poller.catch_up_limit = 200 is a lowercase module constant (plans 04/09 reference it directly); plan_catch_up_since resumes at last_stored + tf (never +1) and, with optional now_ms, clamps a long outage to exactly cap bars — older holes are the sweep's job (D-03/D-05)
+- [Phase ?]: 03-01: poll_one_pair takes a bound AsyncConnection and leaves the transaction to the caller (async with engine.begin()); no retry inside (adapters.call_with_retry is applied by the plan-09 host loop); returns PollResult(open_time, written) so heartbeat/progress pings key on written=True
+- [Phase ?]: 03-01: poller.py's adapter seam is a local PollAdapter Protocol (no ccxt/httpx/APScheduler/engine-factory import); UPSERT_SQL copied verbatim from app/ingest/backfill.py and the write gate is the only candle writer
+- [Phase ?]: 03-02: human package-legitimacy gate APPROVED by the user for APScheduler==3.11.3, feedparser==6.0.14 and httpx==0.29.0 (SUS flag was unknown-downloads; transitives tzlocal + feedparser-sgmllib verified via PyPI JSON: real repos, ages 55-171 days >=14d)
+- [Phase ?]: 03-02: uv.lock committed with only 4 new entries (apscheduler 3.11.3, feedparser 6.0.14, feedparser-sgmllib 2.1.0, tzlocal 5.4.5); httpx==0.29.0 promoted from dev to main deps; no unrelated pin moved (ccxt==4.5.94, pandas>=3.1.2, pytest/ruff unchanged); APScheduler stays on 3.x
+- [Phase ?]: 03-02: Settings.telegram_bot_token/telegram_chat_id/healthchecks_ping_url optional None + alerts_enabled: bool = False from ALERTS_ENABLED (never inferred from token); .env.example placeholders + ALERTS_ENABLED=false (VPS must set true); ALERT-02 left pending until plan 08 delivers the Telegram sender
+- [Phase ?]: 03-03: migration 0009 adds stream_state, alert_state, repair_log and headlines plus four SECURITY DEFINER writers (search_path=public,pg_temp, REVOKE ALL FROM PUBLIC, EXECUTE to cryptocane_ingest+cryptocane_app); tables stay SELECT-only, candles/upsert_closed privileges unchanged; DATA-08/DATA-09 left pending for their feature plans (03-04/03-06/03-07/03-09)
+- [Phase ?]: 03-04: gap sweep uses one parameter-bound generate_series anti-join with epoch date_bin alignment and open_time + interval <= now so the still-forming bar is never a hole; repair fetches real bars only and writes through public.upsert_closed, classifies venue_wide_outage vs exchange_side_gap, records unrepairables once after MAX_REPAIR_ATTEMPTS with growing delay, and audit_gaps is the read-only 730-day window; DATA-08 marked complete
+- [Phase ?]: 03-04: repair_gaps skips repair_log slots with bars_still_missing > 0 on later passes (D-06); an already-present fetch increments bars_already_present without re-recording; audit_gaps shares GAP_SQL with no adapter and no writes
+- [Phase ?]: 03-05: RSS headline capture — one terms-reviewed source (Bitcoin Magazine, personal non-commercial v1 only), five dropped (CoinTelegraph, Decrypt, CryptoPanic, CoinDesk, CryptoCompare); automatic drop rules on 3 consecutive 403/429, robots.txt change, takedown request; `evaluate_drop` pure, `SourceHealthTracker` holds state; `Headline` has only url/url_hash/title/published_at/fetched_at (OPS-03)
+- [Phase ?]: 03-06: OVERDUE_GRACE = 10 min module constant (D-10); DEFAULT_COOLDOWN = 1h, DEFAULT_REMINDER = 6h module constants (D-11); venue collapse only when >1 stream in venue all overdue; load_stream_health enumerates full universe from config/coin_universe.toml × 3 venues × 3 timeframes with LEFT JOINs; is_overdue/decide_alerts provably pure (fake clock, hand-built inputs, no I/O)
+- [Phase ?]: 03-07: health_exit_code returns EXIT_OK when universe enumerated (≥1 stream), EXIT_OTHER_ERROR when universe empty; '(no stream state recorded)' printed only when universe empty
+- [Phase ?]: 03-07: ALERTS_ENABLED status explicitly printed as 'alerts ENABLED (ALERTS_ENABLED=true)' or 'alerts DISABLED (ALERTS_ENABLED=false)' from Settings.alerts_enabled, never inferred from token presence
+- [Phase ?]: 03-07: ingest health uses cross-join universe enumeration with LEFT JOINs so streams with candles but no stream_state row still appear (D-15)
+- [Phase ?]: 03-07: ingest audit uses sweep.audit_gaps (same GAP_SQL as sweep, read-only, no adapter/writer passed)
+- [Phase ?]: 03-07: read_stream_heartbeat added to healthcheck.py as separate never-raises function; probe() unchanged
+- [Phase ?]: 03-07: Empty universe (no coins) returns 0 rows and exits non-zero with explicit note
+- [Phase ?]: 03-08: TELEGRAM_MAX_ATTEMPTS=4, PING_THROTTLE_SECONDS=60 as module constants; explicit branch policy for send_telegram (429 retry_after, 5xx/network backoff, other 4xx fail-fast); verify_telegram_config raises on failure; ping_progress throttles and swallows errors; ASSIGNMENT_RE extended for CHAT_ID|PING_URL; integration tests filter universe to test streams
 
 ### Pending Todos
 
@@ -120,7 +148,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 - **Phase 2:** Local connectivity check passed 2026-12-05 (all three exchanges reachable; see Verification Log). Remaining: rerun from the chosen VPS region before Phase 7 and keep a fallback order (Bybit/OKX) in case Binance is geo-blocked there.
 - **Phase 2 backfill privilege constraint (carry-forward from the Phase 1 plan review):** the historical backfill must **not** require `INSERT` on `candles`, and must **not** `COPY` directly into `candles`. Research's `COPY` recommendation would need exactly the DML privilege Phase 1 removes, and a staging table plus batch merge would add a second candle write path the phase does not want. Per locked decision D-01 the backfill writes **per-row through the existing `upsert_closed`** (SECURITY DEFINER), batched in page transactions, with row-by-row fallback when a page transaction is rejected and rejected rows counted and logged (SQLSTATE + bar time). No staging table and no set-based/batch write function unless a benchmark shows the one-time run is unacceptably slow. This keeps the Phase 1 guarantee — no runtime role can write `candles` directly — intact through Phase 2.
-- **Phase 3:** `ccxt.pro` partial-candle push behaviour is MEDIUM confidence; capture live data before trusting close detection. Telegram health-alert delivery (ALERT-02/03) now lives here, so confirm per-chat rate limits and news-source availability before wiring the notifier. Also add the cross-exchange mismatch table here (deferred from the Phase 1 review): persist disagreements between exchanges' candles rather than only emitting the `upsert_closed` WARNING.
+- **Phase 3:** REST polling only (no WebSockets/`ccxt.pro`, D-01; ROADMAP corrected 2026-12-16). Research rated live behavior MEDIUM confidence, so do NOT close Phase 3 on tests alone: after the code lands, run ingest on the laptop for 24–48 hours, verify bars arrive on time, no duplicates, alerts fire only when expected (Telegram delivery ALERT-02/03), and a deliberate kill is detected; paste observations before verify-work. Cross-exchange mismatch table remains deferred (out of Phase 3 scope per CONTEXT.md; `upsert_closed` WARNINGs are un-catchable from the ingest role).
 - **Phase 5:** Metric formulas (Sharpe annualization, drawdown/compounding, intrabar stop-vs-target) are requirements but not yet formulas — pin them with hand-computed fixtures.
 - **Phase 6:** Auth transport unresolved (Bearer JWT vs HttpOnly cookie) — pick Bearer JWT per research before building login.
 - **Phase 7:** VPS + Netlify deployment and off-VPS backup restore must be proven (not assumed) before Phase 8 starts; verify VPS clock drift and backup storage/restore during implementation.
@@ -131,6 +159,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261209-g8u | Add scripts/init-env.sh (random hex passwords) and README quickstart | 2026-12-09 | 6bd7a90 | [261209-g8u-add-scripts-init-env-sh-that-copies-env-](./quick/261209-g8u-add-scripts-init-env-sh-that-copies-env-/) |
+| 261215-eew | Fix CR-01 calibration eligibility grain and CR-02 override bypass crash | 2026-12-15 | 386a26f | [261215-eew-fix-cr-01-calibration-eligibility-grain-](./quick/261215-eew-fix-cr-01-calibration-eligibility-grain-/) |
 
 ### Verification Log
 
@@ -165,6 +194,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-14T13:03:10.767Z
-Stopped at: Phase 2 complete (verified, threat-secured), ready to plan Phase 3
+Last session: 2026-12-17T13:12:01.675Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None
