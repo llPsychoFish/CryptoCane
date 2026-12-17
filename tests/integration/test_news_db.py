@@ -3,12 +3,14 @@
 DB-backed because dedupe and the text+timestamps-only shape live in Postgres:
 ``public.insert_headline`` (migration 0009) is the SECURITY DEFINER writer and
 ``ON CONFLICT (url_hash) DO NOTHING`` is what makes a re-poll a no-op. Feeds are
-parsed from the captured fixtures (or served by an ``httpx.MockTransport`` in
-the poll test) — no live network is used.
+parsed from the captured Bitcoin Magazine fixture (or served by an
+``httpx.MockTransport`` in the poll tests) — no live network is used.
 
 Assertions: rows land through the ingest role, re-running persists zero new
 rows, the stored columns are exactly ``url_hash/url/title/published_at/
-fetched_at`` and no score/sentiment/price/symbol column exists.
+fetched_at`` and no score/sentiment/price/symbol column exists. The automatic
+drop rules are proven through ``run_news_poll``: a dropped source is skipped,
+and repeated 403/429 responses drop a source for later polls.
 """
 from __future__ import annotations
 
@@ -23,7 +25,9 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.ingest.news import (
+    DROP_AFTER_CONSECUTIVE_BLOCKS,
     NEWS_SOURCES,
+    SourceHealthTracker,
     parse_feed,
     persist_headlines,
     run_news_poll,
@@ -37,13 +41,11 @@ EXPECTED_COLUMNS = ["url_hash", "url", "title", "published_at", "fetched_at"]
 FORBIDDEN_COLUMN_HINTS = ("score", "sentiment", "price", "symbol")
 
 FIXTURE_BY_URL = {
-    "https://cointelegraph.com/rss": "cointelegraph_sample.xml",
-    "https://decrypt.co/feed": "decrypt_sample.xml",
     "https://bitcoinmagazine.com/feed": "bitcoinmagazine_sample.xml",
 }
 
 
-def _all_fixture_headlines():
+def _fixture_headlines():
     headlines = []
     for name in FIXTURE_BY_URL.values():
         headlines.extend(parse_feed((FIXTURES / name).read_bytes()))
@@ -97,19 +99,19 @@ async def test_headlines_table_has_no_scoring_columns(
 async def test_persist_headlines_inserts_and_rerun_dedupes_by_url_hash(
     ingest_engine, owner_conn: asyncpg.Connection
 ):
-    headlines = _all_fixture_headlines()
-    assert len(headlines) == 7
+    headlines = _fixture_headlines()
+    assert len(headlines) == 3
 
     async with ingest_engine.begin() as conn:
         inserted = await persist_headlines(conn, headlines)
-    assert inserted == 7
+    assert inserted == 3
 
     async with ingest_engine.begin() as conn:
         inserted_again = await persist_headlines(conn, headlines)
     assert inserted_again == 0
 
     total = await owner_conn.fetchval("SELECT count(*) FROM public.headlines")
-    assert total == 7
+    assert total == 3
 
     rows = await owner_conn.fetch(
         "SELECT url_hash, url, title, published_at, fetched_at FROM public.headlines"
@@ -132,10 +134,10 @@ async def test_persist_headlines_inserts_and_rerun_dedupes_by_url_hash(
 async def test_missing_pubdate_is_stored_as_null(
     ingest_engine, owner_conn: asyncpg.Connection
 ):
-    headlines = parse_feed((FIXTURES / "decrypt_sample.xml").read_bytes())
+    headlines = parse_feed((FIXTURES / "bitcoinmagazine_sample.xml").read_bytes())
     async with ingest_engine.begin() as conn:
         inserted = await persist_headlines(conn, headlines)
-    assert inserted == 2
+    assert inserted == 3
 
     null_count = await owner_conn.fetchval(
         "SELECT count(*) FROM public.headlines WHERE published_at IS NULL"
@@ -143,12 +145,13 @@ async def test_missing_pubdate_is_stored_as_null(
     assert null_count == 1
 
     dated = await owner_conn.fetchval(
-        "SELECT published_at FROM public.headlines WHERE published_at IS NOT NULL"
+        "SELECT published_at FROM public.headlines "
+        "WHERE url = 'https://bitcoinmagazine.com/markets/mining-difficulty-hits-new-high'"
     )
-    assert dated == datetime(2026, 12, 15, 10, 15, tzinfo=UTC)
+    assert dated == datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
 
 
-async def test_run_news_poll_persists_all_sources_and_rerun_is_noop(
+async def test_run_news_poll_persists_the_source_and_rerun_is_noop(
     ingest_engine, owner_conn: asyncpg.Connection
 ):
     transport = _fixture_transport()
@@ -158,13 +161,9 @@ async def test_run_news_poll_persists_all_sources_and_rerun_is_noop(
         sources=NEWS_SOURCES,
     )
 
-    assert [result.source for result in results] == [
-        "cointelegraph",
-        "decrypt",
-        "bitcoinmagazine",
-    ]
+    assert [result.source for result in results] == ["bitcoinmagazine"]
     assert all(result.status == "ok" for result in results)
-    assert sum(result.inserted for result in results) == 7
+    assert sum(result.inserted for result in results) == 3
 
     again = await run_news_poll(
         ingest_engine,
@@ -172,20 +171,17 @@ async def test_run_news_poll_persists_all_sources_and_rerun_is_noop(
         sources=NEWS_SOURCES,
     )
     assert all(result.status == "ok" for result in again)
-    assert [result.inserted for result in again] == [0, 0, 0]
+    assert [result.inserted for result in again] == [0]
 
     total = await owner_conn.fetchval("SELECT count(*) FROM public.headlines")
-    assert total == 7
+    assert total == 3
 
 
 async def test_run_news_poll_reports_empty_source_without_raising(
     ingest_engine, owner_conn: asyncpg.Connection
 ):
-    def handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == "https://decrypt.co/feed":
-            return httpx.Response(503, content=b"unavailable")
-        fixture = FIXTURE_BY_URL[str(request.url)]
-        return httpx.Response(200, content=(FIXTURES / fixture).read_bytes())
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, content=b"unavailable")
 
     transport = httpx.MockTransport(handler)
     results = await run_news_poll(
@@ -194,10 +190,77 @@ async def test_run_news_poll_reports_empty_source_without_raising(
         sources=NEWS_SOURCES,
     )
 
-    by_source = {result.source: result for result in results}
-    assert by_source["decrypt"].status == "empty"
-    assert by_source["decrypt"].inserted == 0
-    assert by_source["cointelegraph"].status == "ok"
-    assert by_source["bitcoinmagazine"].status == "ok"
+    assert len(results) == 1
+    assert results[0].status == "empty"
+    assert results[0].inserted == 0
     total = await owner_conn.fetchval("SELECT count(*) FROM public.headlines")
-    assert total == 5
+    assert total == 0
+
+
+async def test_run_news_poll_skips_a_dropped_source(
+    ingest_engine, owner_conn: asyncpg.Connection
+):
+    tracker = SourceHealthTracker()
+    tracker.record_takedown("bitcoinmagazine", "test takedown")
+
+    def handler(_request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("a dropped source must never be fetched")
+
+    results = await run_news_poll(
+        ingest_engine,
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        sources=NEWS_SOURCES,
+        health=tracker,
+    )
+
+    assert len(results) == 1
+    assert results[0].status == "dropped"
+    assert results[0].inserted == 0
+    assert "takedown" in (results[0].reason or "")
+    total = await owner_conn.fetchval("SELECT count(*) FROM public.headlines")
+    assert total == 0
+
+
+async def test_run_news_poll_drops_after_repeated_403_and_skips_later_polls(
+    ingest_engine, owner_conn: asyncpg.Connection
+):
+    tracker = SourceHealthTracker()
+    calls = {"n": 0}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(403, content=b"forbidden")
+
+    transport = httpx.MockTransport(handler)
+    for _ in range(DROP_AFTER_CONSECUTIVE_BLOCKS - 1):
+        results = await run_news_poll(
+            ingest_engine,
+            lambda: httpx.AsyncClient(transport=transport),
+            sources=NEWS_SOURCES,
+            health=tracker,
+        )
+        assert results[0].status == "empty"
+        assert not tracker.is_dropped("bitcoinmagazine")
+
+    results = await run_news_poll(
+        ingest_engine,
+        lambda: httpx.AsyncClient(transport=transport),
+        sources=NEWS_SOURCES,
+        health=tracker,
+    )
+    assert results[0].status == "dropped"
+    assert "403/429" in (results[0].reason or "")
+    assert calls["n"] == DROP_AFTER_CONSECUTIVE_BLOCKS
+
+    # A later poll must not touch the network for a dropped source.
+    skipped = await run_news_poll(
+        ingest_engine,
+        lambda: httpx.AsyncClient(transport=transport),
+        sources=NEWS_SOURCES,
+        health=tracker,
+    )
+    assert skipped[0].status == "dropped"
+    assert calls["n"] == DROP_AFTER_CONSECUTIVE_BLOCKS
+
+    total = await owner_conn.fetchval("SELECT count(*) FROM public.headlines")
+    assert total == 0

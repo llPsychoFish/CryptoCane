@@ -21,5 +21,12 @@
       <dc:creator><![CDATA[Bitcoin Magazine Staff]]></dc:creator>
       <description><![CDATA[Second sample description that must never be stored.]]></description>
     </item>
+    <item>
+      <title><![CDATA[Weekly recap item with no timestamp]]></title>
+      <link>https://bitcoinmagazine.com/weekly/recap-without-timestamp</link>
+      <guid><![CDATA[https://bitcoinmagazine.com/weekly/recap-without-timestamp]]></guid>
+      <dc:creator><![CDATA[Bitcoin Magazine Staff]]></dc:creator>
+      <description><![CDATA[An item with no pubDate must parse to published_at None.]]></description>
+    </item>
   </channel>
 </rss>
