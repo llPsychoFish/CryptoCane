@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Completed 03-01-PLAN.md (poller tracer)
-last_updated: "2026-12-17T10:03:24.389Z"
+stopped_at: Completed 03-02-PLAN.md (deps + alert config)
+last_updated: "2026-12-17T10:27:48.258Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 11
+  completed_plans: 12
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 2 of 9
+Plan: 3 of 9
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 03 execution started
 
-Progress: [██████░░░░] 58%
+Progress: [██████░░░░] 63%
 
 ## Performance Metrics
 
@@ -67,6 +67,7 @@ Progress: [██████░░░░] 58%
 | Phase 02 P04 | 15 | 3 tasks | 8 files |
 | Phase 02 P07 | 45 | 4 tasks | 5 files |
 | Phase 03 P01 | 5 | 2 tasks | 4 files |
+| Phase 03 P02 | 24 | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,9 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-01: poller.catch_up_limit = 200 is a lowercase module constant (plans 04/09 reference it directly); plan_catch_up_since resumes at last_stored + tf (never +1) and, with optional now_ms, clamps a long outage to exactly cap bars — older holes are the sweep's job (D-03/D-05)
 - [Phase ?]: 03-01: poll_one_pair takes a bound AsyncConnection and leaves the transaction to the caller (async with engine.begin()); no retry inside (adapters.call_with_retry is applied by the plan-09 host loop); returns PollResult(open_time, written) so heartbeat/progress pings key on written=True
 - [Phase ?]: 03-01: poller.py's adapter seam is a local PollAdapter Protocol (no ccxt/httpx/APScheduler/engine-factory import); UPSERT_SQL copied verbatim from app/ingest/backfill.py and the write gate is the only candle writer
+- [Phase ?]: 03-02: human package-legitimacy gate APPROVED by the user for APScheduler==3.11.3, feedparser==6.0.14 and httpx==0.29.0 (SUS flag was unknown-downloads; transitives tzlocal + feedparser-sgmllib verified via PyPI JSON: real repos, ages 55-171 days >=14d)
+- [Phase ?]: 03-02: uv.lock committed with only 4 new entries (apscheduler 3.11.3, feedparser 6.0.14, feedparser-sgmllib 2.1.0, tzlocal 5.4.5); httpx==0.29.0 promoted from dev to main deps; no unrelated pin moved (ccxt==4.5.94, pandas>=3.1.2, pytest/ruff unchanged); APScheduler stays on 3.x
+- [Phase ?]: 03-02: Settings.telegram_bot_token/telegram_chat_id/healthchecks_ping_url optional None + alerts_enabled: bool = False from ALERTS_ENABLED (never inferred from token); .env.example placeholders + ALERTS_ENABLED=false (VPS must set true); ALERT-02 left pending until plan 08 delivers the Telegram sender
 
 ### Pending Todos
 
@@ -172,6 +176,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-17T10:03:24.357Z
-Stopped at: Completed 03-01-PLAN.md (poller tracer)
+Last session: 2026-12-17T10:27:48.230Z
+Stopped at: Completed 03-02-PLAN.md (deps + alert config)
 Resume file: None
