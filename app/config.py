@@ -35,6 +35,19 @@ class Settings(BaseSettings):
     test_ingest_database_url: str | None = None
     test_app_database_url: str | None = None
 
+    # --- Phase 3 external services (env-only; capability secrets, never logged) ---
+    # Telegram bot token and owner chat id (D-13). No defaults: values live
+    # only in the gitignored .env, placeholders only in .env.example.
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    # Healthchecks.io dead-man's-switch ping URL (D-14) — a capability secret.
+    healthchecks_ping_url: str | None = None
+
+    # Explicit arming switch for health alerts. A deliberate boolean, never
+    # inferred from whether telegram_bot_token happens to be set: local dev
+    # keeps it false; the VPS must set ALERTS_ENABLED=true.
+    alerts_enabled: bool = False
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
