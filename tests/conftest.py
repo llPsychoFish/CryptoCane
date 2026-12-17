@@ -99,7 +99,7 @@ async def _connect_checked(dsn: str) -> asyncpg.Connection:
 
 @pytest_asyncio.fixture(autouse=True)
 async def _db_isolation(request: pytest.FixtureRequest):
-    """TRUNCATE ``candles`` as owner before each ``@pytest.mark.db`` test."""
+    """TRUNCATE candles + Phase 3 state tables as owner before each db test."""
     if request.node.get_closest_marker("db") is None:
         yield
         return
@@ -108,7 +108,10 @@ async def _db_isolation(request: pytest.FixtureRequest):
     dsns = request.getfixturevalue("test_dsns")
     conn = await _connect_checked(dsns["owner"])
     try:
-        await conn.execute("TRUNCATE public.candles")
+        await conn.execute(
+            "TRUNCATE public.candles, public.stream_state, public.alert_state, "
+            "public.repair_log, public.headlines"
+        )
         yield
     finally:
         await conn.close()
