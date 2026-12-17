@@ -29,12 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import get_settings
 from app.db import ingest_engine
+from app.domain import require_utc
 from app.healthcheck import probe
 from app.healthstreams import heartbeat_stream
 from app.ingest import poller
 from app.ingest.adapters import get_adapter, make_client
 from app.ingest.paginate import advance
-from app.ingest.sweep import LOOKBACK_DAYS
 from app.notify import ping_progress, verify_telegram_config
 
 logger = logging.getLogger(__name__)
@@ -289,8 +289,9 @@ async def _run_venue_task(
 
             # Fetch with asyncio.to_thread (D-16: never block the loop)
             try:
+                since_ms = now_ms - poller.timeframe_ms(tf) * 2
                 rows_page = await asyncio.to_thread(
-                    adapter.fetch_page, native, tf, now_ms - poller.timeframe_ms(tf) * 2, poller.FETCH_BARS
+                    adapter.fetch_page, native, tf, since_ms, poller.FETCH_BARS
                 )
             except ccxt.BadSymbol:
                 if pair_key not in inactive_skipped:
@@ -343,7 +344,8 @@ async def _run_venue_task(
             }
             try:
                 async with ingest_eng.begin() as wconn:
-                    written = bool((await wconn.execute(text(poller.UPSERT_SQL), params)).scalar_one())
+                    result = await wconn.execute(text(poller.UPSERT_SQL), params)
+                    written = bool(result.scalar_one())
             except Exception as exc:  # noqa: BLE001 - write failure logs, continues
                 logger.warning("write failed %s: %r", pair_key, exc)
                 next_due[(inst, tf)] = now + timedelta(seconds=60)
@@ -351,7 +353,9 @@ async def _run_venue_task(
 
             if written:
                 # Progress: record heartbeat and ping Healthchecks (D-14)
-                next_boundary = poller.next_boundary_after(bar[0] + poller.timeframe_to_timedelta(tf), tf)
+                closed_time = poller.to_utc(bar[0])
+                tf_delta = poller.timeframe_to_timedelta(tf)
+                next_boundary = poller.next_boundary_after(closed_time + tf_delta, tf)
                 await heartbeat_stream(
                     wconn,
                     exchange=venue,

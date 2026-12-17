@@ -10,9 +10,8 @@ Module docstring names D-11/D-12/D-13 + "fake Telegram via httpx.MockTransport; 
 from __future__ import annotations
 
 import logging
-import time
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -20,20 +19,13 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.config import get_settings
-from app.workers.jobs import run_alert_cycle
 from app.healthstreams import (
-    StreamHealth,
-    AlertRecord,
-    Alert,
-    load_stream_health,
-    load_alert_state,
-    decide_alerts,
-    persist_alert_outcomes,
-    heartbeat_stream,
     OVERDUE_GRACE,
-    DEFAULT_COOLDOWN,
-    DEFAULT_REMINDER,
+    Alert,
+    StreamHealth,
+    decide_alerts,
+    load_alert_state,
+    load_stream_health,
 )
 from app.notify import send_telegram
 
@@ -231,7 +223,6 @@ async def _run_alert_cycle_filtered(
     alert_state = await load_alert_state(app_engine)
 
     # Decide alerts
-    from app.healthstreams import decide_alerts
     alerts = decide_alerts(now or datetime.now(UTC), streams, alert_state)
 
     # Send each alert via Telegram (MockTransport)
@@ -271,7 +262,6 @@ async def test_killed_stream_produces_one_alert_then_recovery(
 
     Total captured messages across scenario = exactly 2 (one alert + one recovery).
     """
-    import asyncio
 
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     exchange = "binance"
@@ -366,7 +356,6 @@ async def test_alerts_enabled_false_sends_zero_logs_disabled(
     caplog,
 ):
     """ALERTS_ENABLED=false with overdue stream → zero Telegram requests, logs `alerts DISABLED`."""
-    import asyncio
 
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     exchange = "binance"
@@ -409,7 +398,6 @@ async def test_venue_wide_collapse_one_message(
     caplog,
 ):
     """Venue-wide outage (all streams on one venue overdue) → ONE collapsed alert (D-12)."""
-    import asyncio
 
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     exchange = "bybit"

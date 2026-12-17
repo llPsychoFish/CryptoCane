@@ -18,13 +18,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
-from contextlib import asynccontextmanager
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.config import get_settings
 from app.db import app_engine, ingest_engine
@@ -34,7 +34,7 @@ from app.healthstreams import (
     persist_alert_outcomes,
 )
 from app.ingest import sweep
-from app.ingest.news import run_news_poll, NEWS_SOURCES
+from app.ingest.news import NEWS_SOURCES, run_news_poll
 from app.notify import ping_progress, send_telegram, verify_telegram_config
 
 logger = logging.getLogger(__name__)
@@ -183,7 +183,7 @@ async def _gap_sweep_job(
     hc_client: httpx.AsyncClient,
     hc_throttle: dict[str, float],
 ) -> None:
-    """Gap sweep job: find_gaps → classify → repair_gaps → alert cycle (D-05/D-06/D-07/D-11/D-12)."""
+    """Gap sweep: find_gaps -> classify -> repair_gaps -> alert cycle (D-05/D-06/D-07/D-11/D-12)."""
     try:
         now = datetime.now(UTC)
         window_start = now - timedelta(days=sweep.LOOKBACK_DAYS)
@@ -233,10 +233,14 @@ async def _gap_sweep_job(
             adapter = get_adapter(venue, make_client(venue))
 
             # Repair exchange-side gaps
-            ex_gaps = [h for h in venue_holes if any(
-                h.instrument == eg.instrument and h.timeframe == eg.timeframe and h.open_time == eg.open_time
-                for eg in exchange_side
-            )]
+            ex_gaps = [
+                h for h in venue_holes if any(
+                    h.instrument == eg.instrument
+                    and h.timeframe == eg.timeframe
+                    and h.open_time == eg.open_time
+                    for eg in exchange_side
+                )
+            ]
             if ex_gaps:
                 await sweep.repair_gaps(
                     ingest_eng,
@@ -247,10 +251,14 @@ async def _gap_sweep_job(
                 )
 
             # Repair venue-wide outages (if any holes remain for this venue)
-            vw_gaps = [h for h in venue_holes if any(
-                h.instrument == vw.instruments[0] and h.timeframe == vw.timeframe and vw.from_time <= h.open_time <= vw.to_time
-                for vw in venue_wide
-            )]
+            vw_gaps = [
+                h for h in venue_holes if any(
+                    h.instrument == vw.instruments[0]
+                    and h.timeframe == vw.timeframe
+                    and vw.from_time <= h.open_time <= vw.to_time
+                    for vw in venue_wide
+                )
+            ]
             if vw_gaps:
                 await sweep.repair_gaps(
                     ingest_eng,
@@ -292,7 +300,12 @@ async def _news_poll_job(
 
         for result in results:
             if result.status == "ok":
-                logger.info("news: %s fetched=%d inserted=%d", result.source, result.fetched, result.inserted)
+                logger.info(
+                    "news: %s fetched=%d inserted=%d",
+                    result.source,
+                    result.fetched,
+                    result.inserted,
+                )
             elif result.status == "empty":
                 logger.warning("news: %s returned empty (stream-health)", result.source)
             elif result.status == "dropped":
@@ -316,10 +329,20 @@ async def _daily_audit_job(app_eng: AsyncEngine) -> None:
         now = datetime.now(UTC)
         holes = await sweep.audit_gaps(app_eng, lookback_days=sweep.AUDIT_LOOKBACK_DAYS, now=now)
         if holes:
-            logger.warning("daily audit: %d holes found over %d days", len(holes), sweep.AUDIT_LOOKBACK_DAYS)
+            logger.warning(
+                "daily audit: %d holes found over %d days",
+                len(holes),
+                sweep.AUDIT_LOOKBACK_DAYS,
+            )
             # Log first few for visibility
             for hole in holes[:10]:
-                logger.warning("  hole: %s %s %s %s", hole.exchange, hole.instrument, hole.timeframe, hole.open_time.isoformat())
+                logger.warning(
+                    "  hole: %s %s %s %s",
+                    hole.exchange,
+                    hole.instrument,
+                    hole.timeframe,
+                    hole.open_time.isoformat(),
+                )
             if len(holes) > 10:
                 logger.warning("  ... and %d more", len(holes) - 10)
         else:
@@ -431,8 +454,14 @@ async def _run(engine: AsyncEngine) -> None:
         )
 
         scheduler.start()
-        logger.info("jobs: scheduler started with gap_sweep(%dmin), news_poll(%dmin), daily_audit(%d:00), heartbeat(%dmin)",
-                    GAP_SWEEP_INTERVAL_MINUTES, NEWS_POLL_INTERVAL_MINUTES, DAILY_AUDIT_HOUR, HEARTBEAT_INTERVAL_MINUTES)
+        logger.info(
+                "jobs: scheduler started with gap_sweep(%dmin), news_poll(%dmin), "
+                "daily_audit(%d:00), heartbeat(%dmin)",
+                GAP_SWEEP_INTERVAL_MINUTES,
+                NEWS_POLL_INTERVAL_MINUTES,
+                DAILY_AUDIT_HOUR,
+                HEARTBEAT_INTERVAL_MINUTES,
+            )
 
         try:
             await stop.wait()
