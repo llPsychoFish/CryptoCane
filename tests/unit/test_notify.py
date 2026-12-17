@@ -13,21 +13,17 @@ Covers the explicit branch-by-branch error policy for send_telegram (ALERT-02):
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from app.notify import (
     TELEGRAM_MAX_ATTEMPTS,
-    PING_THROTTLE_SECONDS,
+    ping_progress,
     send_telegram,
     verify_telegram_config,
-    ping_progress,
 )
-
 
 # --- Test helpers ---
 
@@ -193,7 +189,9 @@ async def test_other_4xx_not_retried_logged_loudly_401(caplog):
 @pytest.mark.asyncio
 async def test_other_4xx_not_retried_logged_loudly_400(caplog):
     """400 (wrong chat) → exactly ONE request, ZERO sleeps, returns False, ERROR log."""
-    responses = [httpx.Response(400, json={"ok": False, "description": "Bad Request: chat not found"})]
+    responses = [
+        httpx.Response(400, json={"ok": False, "description": "Bad Request: chat not found"})
+    ]
     transport = make_mock_transport(responses)
     client = make_client(transport)
     sleep = RecordingSleep()
@@ -377,7 +375,9 @@ async def test_ping_progress_no_url_returns_immediately():
 @pytest.mark.asyncio
 async def test_2xx_ok_false_logged_and_fails(caplog):
     """2xx with ok=false → logged at ERROR, returns False, no retry."""
-    responses = [httpx.Response(200, json={"ok": False, "description": "Bad Request: chat not found"})]
+    responses = [
+        httpx.Response(200, json={"ok": False, "description": "Bad Request: chat not found"})
+    ]
     transport = make_mock_transport(responses)
     client = make_client(transport)
     sleep = RecordingSleep()

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 import httpx
 
@@ -94,27 +94,42 @@ async def send_telegram(
                 except (ValueError, TypeError, KeyError):
                     pass  # use fallback
 
-                logger.warning(
-                    "Telegram 429 received, sleeping %ds (attempt %d/%d)",
-                    retry_after,
-                    attempt + 1,
+                if attempt < TELEGRAM_MAX_ATTEMPTS - 1:
+                    logger.warning(
+                        "Telegram 429 received, sleeping %ds (attempt %d/%d)",
+                        retry_after,
+                        attempt + 1,
+                        TELEGRAM_MAX_ATTEMPTS,
+                    )
+                    await sleep(retry_after)
+                    continue
+                # Last attempt, log and fail
+                logger.error(
+                    "Telegram 429 after %d attempts",
                     TELEGRAM_MAX_ATTEMPTS,
                 )
-                await sleep(retry_after)
-                continue
+                return False
 
             if 500 <= resp.status_code < 600:
                 # Server error — bounded exponential backoff
-                delay = 2 ** attempt
-                logger.warning(
-                    "Telegram HTTP %d (attempt %d/%d), backing off %ds",
+                if attempt < TELEGRAM_MAX_ATTEMPTS - 1:
+                    delay = 2 ** attempt
+                    logger.warning(
+                        "Telegram HTTP %d (attempt %d/%d), backing off %ds",
+                        resp.status_code,
+                        attempt + 1,
+                        TELEGRAM_MAX_ATTEMPTS,
+                        delay,
+                    )
+                    await sleep(delay)
+                    continue
+                # Last attempt, log and fail
+                logger.error(
+                    "Telegram HTTP %d after %d attempts",
                     resp.status_code,
-                    attempt + 1,
                     TELEGRAM_MAX_ATTEMPTS,
-                    delay,
                 )
-                await sleep(delay)
-                continue
+                return False
 
             # 2xx or non-5xx, non-429
             if resp.status_code == 200:
@@ -214,8 +229,8 @@ async def verify_telegram_config(
     ok = await send_telegram(client, token, chat_id, test_text, sleep=sleep)
     if not ok:
         raise RuntimeError(
-            "Telegram startup test failed — check TELEGRAM_BOT_TOKEN and "
-            "TELEGRAM_CHAT_ID (bot must be started by owner)"
+            "Telegram startup test failed — check bot token and "
+            "chat id (bot must be started by owner)"
         )
 
 
