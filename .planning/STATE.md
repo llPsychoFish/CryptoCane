@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Phase 3 context gathered
-last_updated: "2026-12-17T09:55:15.649Z"
+stopped_at: Completed 03-01-PLAN.md (poller tracer)
+last_updated: "2026-12-17T10:03:24.389Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 03 execution started
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 10
+  completed_plans: 11
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 1 of 9
-Status: Executing Phase 03
+Plan: 2 of 9
+Status: Ready to execute
 Last activity: 2026-12-17 — Phase 03 execution started
 
-Progress: [████████████████████] 10/10 plans (100%)
+Progress: [██████░░░░] 58%
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Progress: [████████████████████] 10/10 p
 | Phase 02 P02 | 5 | 3 tasks | 5 files |
 | Phase 02 P04 | 15 | 3 tasks | 8 files |
 | Phase 02 P07 | 45 | 4 tasks | 5 files |
+| Phase 03 P01 | 5 | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -107,6 +108,10 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase 02] 02-07 real-data findings: observed launch-8 rates (1h 84/17280=0.4861%, 4h 28/4320=0.6481%, 1d 4/720=0.5556%) sit below the calibration-implied rates — no comparator defect. The 11 all-12 1d flags are scattered (densest SUI×binance 5/90, no venue on every bar), so no alignment-bug signature; BTC's 2025-07-10 high is a genuine one-off spike-day divergence, not misalignment.
 - [Phase 02] Phase 2 closed with 31/31 STRIDE threats mitigated and verified (`02-SECURITY.md`, threats_open 0); advisory `02-REVIEW.md` still lists 4 Critical / 13 Warning correctness findings to fix with `/gsd-code-review 02 --fix` — they did not block phase completion.
 - [Phase 03] Pre-execution plan/ROADMAP patch (2026-12-16): (1) explicit `ALERTS_ENABLED` (`Settings.alerts_enabled`, default false) — plan 09 startup gate refuses ingest when true and Telegram token/chat is missing/blank or startup test fails; when false logs and `ingest health` print `alerts DISABLED`; plan 07 prints `alerts ENABLED`/`alerts DISABLED`; (2) plan 08 Telegram policy explicit — 429 waits `retry_after` then retries, 5xx and network errors retry with bounded backoff, other 4xx are not retried and logged loudly, failures never crash ingest, one test per branch; (3) plan 05 conditional-GET claim removed (not implemented), only the three research-approved RSS sources (CoinTelegraph, Decrypt, Bitcoin Magazine; robots verified, ToS A2 remains a human checkpoint); (4) `.planning/ROADMAP.md` Phase 3 wording corrected to REST polling (no WebSockets/`ccxt.pro`) in this docs commit. Plan 09 kept at 5 tasks, adding `tests/unit/test_ingest_alerts_gate.py` and fake-Telegram `tests/integration/test_worker_fault_e2e.py` (killed stream → exactly one alert → exactly one recovery). Pins held ≥14 days: `APScheduler==3.11.3`, `feedparser==6.0.14`, `httpx==0.29.0`, `ccxt==4.5.94` behind the human-verify gate.
+- [Phase ?]: 03-01: select_closed_bar sorts ascending and collapses duplicate open_time rows (last wins) so newest-first or duplicate exchange rows can never change the selected bar (T-03-01b); adapters.normalize_rows stays the primary guarantee
+- [Phase ?]: 03-01: poller.catch_up_limit = 200 is a lowercase module constant (plans 04/09 reference it directly); plan_catch_up_since resumes at last_stored + tf (never +1) and, with optional now_ms, clamps a long outage to exactly cap bars — older holes are the sweep's job (D-03/D-05)
+- [Phase ?]: 03-01: poll_one_pair takes a bound AsyncConnection and leaves the transaction to the caller (async with engine.begin()); no retry inside (adapters.call_with_retry is applied by the plan-09 host loop); returns PollResult(open_time, written) so heartbeat/progress pings key on written=True
+- [Phase ?]: 03-01: poller.py's adapter seam is a local PollAdapter Protocol (no ccxt/httpx/APScheduler/engine-factory import); UPSERT_SQL copied verbatim from app/ingest/backfill.py and the write gate is the only candle writer
 
 ### Pending Todos
 
@@ -167,6 +172,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-15T11:22:58.407Z
-Stopped at: Phase 3 context gathered
-Resume file: .planning/phases/03-live-streaming-gap-repair-health-alerts/03-CONTEXT.md
+Last session: 2026-12-17T10:03:24.357Z
+Stopped at: Completed 03-01-PLAN.md (poller tracer)
+Resume file: None
