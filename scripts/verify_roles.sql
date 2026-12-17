@@ -107,6 +107,57 @@ BEGIN
     END IF;
 END $$;
 
+\echo 'verify_roles: phase-3 writer EXECUTE grants (ingest+app only, no PUBLIC)'
+DO $$
+DECLARE
+    v_sigs      regprocedure[] := ARRAY[
+        'public.record_heartbeat(text,text,text,timestamptz,timestamptz,text)'::regprocedure,
+        'public.record_repair(text,text,text,timestamptz,timestamptz,integer,integer,text)'::regprocedure,
+        'public.record_alert_event(text,text,text,timestamptz)'::regprocedure,
+        'public.insert_headline(text,text,text,timestamptz,timestamptz)'::regprocedure
+    ];
+    v_sig       regprocedure;
+    v_acl       aclitem[];
+    v_proconfig text[];
+    v_ingest    oid;
+    v_app       oid;
+BEGIN
+    SELECT oid INTO v_ingest FROM pg_roles WHERE rolname = 'cryptocane_ingest';
+    SELECT oid INTO v_app    FROM pg_roles WHERE rolname = 'cryptocane_app';
+
+    FOREACH v_sig IN ARRAY v_sigs LOOP
+        SELECT coalesce(proacl, acldefault('f', proowner)), proconfig
+          INTO v_acl, v_proconfig
+          FROM pg_proc WHERE oid = v_sig;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM aclexplode(v_acl) a
+             WHERE a.grantee = v_ingest AND a.privilege_type = 'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION 'cryptocane_ingest lacks EXECUTE on %', v_sig;
+        END IF;
+        IF NOT EXISTS (
+            SELECT 1 FROM aclexplode(v_acl) a
+             WHERE a.grantee = v_app AND a.privilege_type = 'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION 'cryptocane_app lacks EXECUTE on %', v_sig;
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM aclexplode(v_acl) a
+             WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION 'PUBLIC holds EXECUTE on % (default grant not revoked)', v_sig;
+        END IF;
+        IF v_proconfig IS NULL OR NOT EXISTS (
+            SELECT 1 FROM unnest(v_proconfig) c
+             WHERE c LIKE 'search_path=public%pg_temp'
+        ) THEN
+            RAISE EXCEPTION '% search_path must be public, pg_temp (got %)',
+                v_sig, v_proconfig;
+        END IF;
+    END LOOP;
+END $$;
+
 \echo 'verify_roles: ownership (cryptocane_owner, not superuser) and search_path'
 DO $$
 DECLARE
@@ -178,6 +229,52 @@ BEGIN
                AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
         ) THEN
             RAISE EXCEPTION 'default privileges: % has a write verb on future owner tables', v_role;
+        END IF;
+    END LOOP;
+END $$;
+
+\echo 'verify_roles: phase-3 state tables (runtime roles: SELECT only)'
+DO $$
+DECLARE
+    v_tables    text[] := ARRAY[
+        'public.stream_state', 'public.alert_state',
+        'public.repair_log', 'public.headlines'
+    ];
+    v_name      text;
+    v_tbl       oid;
+    v_acl       aclitem[];
+    v_role      text;
+    v_role_oid  oid;
+    v_verb      text;
+BEGIN
+    FOREACH v_name IN ARRAY v_tables LOOP
+        v_tbl := v_name::regclass;
+        SELECT coalesce(relacl, acldefault('r', relowner)) INTO v_acl
+          FROM pg_class WHERE oid = v_tbl;
+
+        FOREACH v_role IN ARRAY ARRAY['cryptocane_ingest', 'cryptocane_app'] LOOP
+            SELECT oid INTO v_role_oid FROM pg_roles WHERE rolname = v_role;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM aclexplode(v_acl) a
+                 WHERE a.grantee = v_role_oid AND a.privilege_type = 'SELECT'
+            ) THEN
+                RAISE EXCEPTION '% lacks SELECT on %', v_role, v_name;
+            END IF;
+
+            FOREACH v_verb IN ARRAY ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+                IF EXISTS (
+                    SELECT 1 FROM aclexplode(v_acl) a
+                     WHERE a.grantee = v_role_oid AND a.privilege_type = v_verb
+                ) THEN
+                    RAISE EXCEPTION '% holds % on % (must be denied)',
+                        v_role, v_verb, v_name;
+                END IF;
+            END LOOP;
+        END LOOP;
+
+        IF EXISTS (SELECT 1 FROM aclexplode(v_acl) a WHERE a.grantee = 0) THEN
+            RAISE EXCEPTION 'PUBLIC holds a privilege on % (must be none)', v_name;
         END IF;
     END LOOP;
 END $$;

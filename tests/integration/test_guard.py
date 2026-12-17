@@ -325,3 +325,80 @@ async def test_execute_privilege_only_ingest(
         UPSERT_SIG,
     )
     assert public_exec_rows == 0
+
+
+# --- Phase 3 state tables and SECURITY DEFINER writers (T-03-03) -------------
+# Additive: the same SELECT-only / DML-denied matrix applied to the four new
+# tables, and the EXECUTE/PUBLIC ACL check applied to the four new writers.
+
+PHASE3_TABLES = {
+    "stream_state": "exchange",
+    "alert_state": "subject",
+    "repair_log": "exchange",
+    "headlines": "url_hash",
+}
+
+PHASE3_WRITER_SIGS = (
+    "public.record_heartbeat(text,text,text,timestamptz,timestamptz,text)",
+    "public.record_repair(text,text,text,timestamptz,timestamptz,integer,integer,text)",
+    "public.record_alert_event(text,text,text,timestamptz)",
+    "public.insert_headline(text,text,text,timestamptz,timestamptz)",
+)
+
+
+@pytest.mark.parametrize("table,first_column", sorted(PHASE3_TABLES.items()))
+async def test_phase3_state_table_select_only(
+    table: str,
+    first_column: str,
+    ingest_conn: asyncpg.Connection,
+    app_conn: asyncpg.Connection,
+):
+    # Both runtime roles may read the new tables.
+    for conn in (ingest_conn, app_conn):
+        assert await conn.fetchval(f"SELECT count(*) FROM public.{table}") == 0
+
+    # No direct DML path: every write verb is rejected with 42501.
+    for conn in (ingest_conn, app_conn):
+        for statement in (
+            f"INSERT INTO public.{table} DEFAULT VALUES",
+            f"UPDATE public.{table} SET {first_column} = {first_column} WHERE false",
+            f"DELETE FROM public.{table} WHERE false",
+            f"TRUNCATE public.{table}",
+        ):
+            with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError) as excinfo:
+                await conn.execute(statement)
+            assert excinfo.value.sqlstate == "42501", statement
+
+
+@pytest.mark.parametrize("signature", PHASE3_WRITER_SIGS)
+async def test_phase3_writer_execute_and_no_public(
+    signature: str,
+    owner_conn: asyncpg.Connection,
+    ingest_conn: asyncpg.Connection,
+    app_conn: asyncpg.Connection,
+):
+    # Both runtime roles hold EXECUTE on every Phase 3 writer.
+    for conn in (ingest_conn, app_conn):
+        assert (
+            await conn.fetchval(
+                "SELECT has_function_privilege(current_user, $1, 'EXECUTE')",
+                signature,
+            )
+            is True
+        ), signature
+
+    # PUBLIC must not hold EXECUTE (REVOKE ALL … FROM PUBLIC ran).
+    public_exec_rows = await owner_conn.fetchval(
+        """
+        SELECT count(*)
+        FROM pg_proc p
+        CROSS JOIN LATERAL aclexplode(
+            coalesce(p.proacl, acldefault('f', p.proowner))
+        ) acl
+        WHERE p.oid = $1::regprocedure
+          AND acl.grantee = 0
+          AND acl.privilege_type = 'EXECUTE'
+        """,
+        signature,
+    )
+    assert public_exec_rows == 0, signature
