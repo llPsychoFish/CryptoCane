@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Completed 03-06-PLAN.md
-last_updated: "2026-12-17T18:30:00.000Z"
+stopped_at: Completed 03-07-PLAN.md
+last_updated: "2026-12-17T12:31:13.106Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 03 plan 06 completed
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 16
+  completed_plans: 17
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 6 of 9
+Plan: 7 of 9
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 03 plan 06 completed
 
@@ -72,6 +72,7 @@ Progress: [████████░░] 81%
 | Phase 03 P04 | 8 | 2 tasks | 2 files |
 | Phase 03 P05 | 32 | 3 tasks | 4 files |
 | Phase 03 P06 | 45 | 2 tasks | 3 files |
+| Phase 03 P03-07 | 45min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -125,6 +126,12 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-04: repair_gaps skips repair_log slots with bars_still_missing > 0 on later passes (D-06); an already-present fetch increments bars_already_present without re-recording; audit_gaps shares GAP_SQL with no adapter and no writes
 - [Phase ?]: 03-05: RSS headline capture — one terms-reviewed source (Bitcoin Magazine, personal non-commercial v1 only), five dropped (CoinTelegraph, Decrypt, CryptoPanic, CoinDesk, CryptoCompare); automatic drop rules on 3 consecutive 403/429, robots.txt change, takedown request; `evaluate_drop` pure, `SourceHealthTracker` holds state; `Headline` has only url/url_hash/title/published_at/fetched_at (OPS-03)
 - [Phase ?]: 03-06: OVERDUE_GRACE = 10 min module constant (D-10); DEFAULT_COOLDOWN = 1h, DEFAULT_REMINDER = 6h module constants (D-11); venue collapse only when >1 stream in venue all overdue; load_stream_health enumerates full universe from config/coin_universe.toml × 3 venues × 3 timeframes with LEFT JOINs; is_overdue/decide_alerts provably pure (fake clock, hand-built inputs, no I/O)
+- [Phase ?]: 03-07: health_exit_code returns EXIT_OK when universe enumerated (≥1 stream), EXIT_OTHER_ERROR when universe empty; '(no stream state recorded)' printed only when universe empty
+- [Phase ?]: 03-07: ALERTS_ENABLED status explicitly printed as 'alerts ENABLED (ALERTS_ENABLED=true)' or 'alerts DISABLED (ALERTS_ENABLED=false)' from Settings.alerts_enabled, never inferred from token presence
+- [Phase ?]: 03-07: ingest health uses cross-join universe enumeration with LEFT JOINs so streams with candles but no stream_state row still appear (D-15)
+- [Phase ?]: 03-07: ingest audit uses sweep.audit_gaps (same GAP_SQL as sweep, read-only, no adapter/writer passed)
+- [Phase ?]: 03-07: read_stream_heartbeat added to healthcheck.py as separate never-raises function; probe() unchanged
+- [Phase ?]: 03-07: Empty universe (no coins) returns 0 rows and exits non-zero with explicit note
 
 ### Pending Todos
 
@@ -185,6 +192,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-17T18:30:00.000Z
-Stopped at: Completed 03-06-PLAN.md
+Last session: 2026-12-17T12:31:13.074Z
+Stopped at: Completed 03-07-PLAN.md
 Resume file: None
