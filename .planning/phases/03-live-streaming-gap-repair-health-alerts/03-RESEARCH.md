@@ -130,7 +130,7 @@ The planner MUST run research and the researcher MUST answer against current pri
 | ccxt | 4.5.94 (already pinned in pyproject.toml) | Exchange REST | [VERIFIED: pyproject.toml + local venv] The Phase 2 pin survives the 14-day quarantine; OKX `1Dutc` rewrite and 4h/1d alignment behavior confirmed in this exact version (Directive 1) |
 | APScheduler | 3.11.3 | Due-timeframe scheduler for sweep/news/heartbeat (jobs process) | [VERIFIED: PyPI 2026-06-28 upload] The 3.x line is the documented current series; 4.x is alpha and excluded by STACK.md |
 | httpx | 0.29.0 | Telegram send + Healthchecks ping + RSS fetch | [VERIFIED: PyPI 2026-11-26 upload, already a project dev-dependency] One async HTTP client; Tech-stack decision #6 already chose it |
-| feedparser | 6.0.14 | RSS parsing (CoinTelegraph/Decrypt/Bitcoin Magazine) | [VERIFIED: PyPI 2026-07-30 upload] Handles RSS+Atom variants, RFC-2822 and ISO dates, entity expansion — the date-format handling is exactly what should not be hand-rolled |
+| feedparser | 6.0.14 | RSS parsing (Bitcoin Magazine — the one terms-reviewed source) | [VERIFIED: PyPI 2026-07-30 upload] Handles RSS+Atom variants, RFC-2822 and ISO dates, entity expansion — the date-format handling is exactly what should not be hand-rolled |
 | PostgreSQL | 18 (compose) | Storage | Unchanged from Phase 1; `generate_series` gap SQL + session-level advisory locks |
 
 ### Supporting
@@ -232,27 +232,29 @@ curl -s https://pypi.org/pypi/APScheduler/json | python3 -c "import json,sys;d=j
 
 **Self-hosted alternative if terms/limits prove unsuitable:** Healthchecks itself, self-hosted — the codebase is BSD-licensed at github.com/healthchecks/healthchecks with documented Docker Compose deployment (`/docs/self_hosted_docker/`). [CITED: healthchecks.io/faq/ + docs index] It preserves the exact ping-URL semantics with no vendor dependency; the cost is running another service on the VPS.
 
-### Directive 4 — Headline sources: 3 RSS sources APPROVED (verified live), 3 candidates DROPPED
+### Directive 4 — Headline source: 1 RSS source APPROVED (terms reviewed), 5 candidates DROPPED
 
-**Approved (all three fetched live on 2026-12-16 from this environment; fields verified from actual feed items):**
+**Approved — Bitcoin Magazine only.** The publisher's Terms of Service were read by the user on 2026-12-17 and the approval is **personal, non-commercial v1 use only**: headlines are never displayed or redistributed, and the terms must be re-reviewed before any public or paid launch.
 
-| Source | Endpoint | Items | Fields available | Rate-limit posture |
+| Source | Endpoint | Items | Fields available | Terms posture |
 |--------|----------|-------|-----------------|-------------------|
-| CoinTelegraph | `https://cointelegraph.com/rss` | 30 | title, link, pubDate (RFC-2822 `+0000`), dc:creator, category, guid, description/content:encoded | robots.txt disallows only `/api/`, `/wp-admin/`, tracking params — `/rss` allowed. Poll politely: identifying User-Agent, ≥15-min cadence; no conditional-GET / ETag handling claimed |
-| Decrypt | `https://decrypt.co/feed` | 37 | same field set (pubDate `+0000`) | robots.txt: `User-agent: *` with no Disallow entries — `/feed` allowed |
-| Bitcoin Magazine | `https://bitcoinmagazine.com/feed` | 10 | same field set (some fields CDATA-wrapped) | robots.txt: `User-agent: *` → `Crawl-delay: 5`, disallows `/?s`, `/wp-admin/` etc. — `/feed` allowed |
+| Bitcoin Magazine | `https://bitcoinmagazine.com/feed` | 10 | title, link, pubDate (RFC-2822 `+0000`), dc:creator, category, guid, description (some fields CDATA-wrapped) | robots.txt: `User-agent: *` → `Crawl-delay: 5`, disallows `/?s`, `/wp-admin/` etc. — `/feed` allowed. Terms of Service read 2026-12-17: approved for personal, non-commercial v1 use only (no display, no redistribution, re-review before public/paid launch) |
 
-[VERIFIED: live fetch of each feed + each robots.txt on 2026-12-16; sample item fields quoted in evidence log.]
+[VERIFIED: live fetch of the feed + robots.txt on 2026-12-16; ToS review by the user 2026-12-17.]
 
 **Dropped, with reasons (fail-safe applied):**
 
 | Candidate | Why dropped |
 |-----------|-------------|
+| CoinTelegraph | Its Terms of Service (read 2026-12-17) prohibit automated scraping and the creation of independent content pipelines without prior written authorization. Dropped — not scraped. |
+| Decrypt | Its Terms of Service (read 2026-12-17) explicitly ban automated collection/access and caching without prior written consent. Dropped — not scraped. |
 | CryptoPanic API | The developers page (`cryptopanic.com/developers/api`) is JS-gated — free-tier terms and rate limits could not be confirmed from a primary source in this session; its robots.txt also carries content-signal assertions (`search`/`ai-input`/`ai-train`) and broad `Disallow:` blocks. Per the fail-safe: dropped rather than assumed [VERIFIED: fetch attempts] |
 | CoinDesk RSS (`/arc/outboundfeeds/rss/`) | Endpoint is dead — it now returns a "Vercel Security Checkpoint" HTML page, not XML. The successor (developers.coindesk.com API) requires an API key whose free-tier terms could not be confirmed → dropped [VERIFIED: live fetch] |
 | CryptoCompare News API | Live call without a key returns `401 {"Err":{"message":"API key required…"}}`; terms unconfirmed → dropped [VERIFIED: live call] |
 
-**Residual assumption (A2):** the three publishers' full Terms-of-Service pages were not individually read; robots.txt (the machine-readable automated-access statement) allows `/feed` and `/rss`, and the endpoints are the publishers' own syndication feeds. Mitigations the plan encodes: identifying User-Agent, ≥15-minute cadence, storing only title/URL/published_at, and no republication; **conditional GET / ETag is deliberately not claimed or implemented**. These three approved sources are the only ones polled (D-21 fail-safe drops unconfirmed sources). If the user wants ToS text reviewed before go-live, that remains a blocking human checkpoint.
+**Automatic drop rules (encoded in `app/ingest/news.py`):** a source is dropped when it returns 403/429 on `DROP_AFTER_CONSECUTIVE_BLOCKS` consecutive polls, when its robots.txt stops allowing the feed path, or when a takedown request is received. A dropped source is skipped on later polls and logged loudly. `evaluate_drop` is the pure rule and `SourceHealthTracker` holds the state.
+
+**Residual assumption (A2) — RESOLVED 2026-12-17.** The full Terms-of-Service pages were read by the user: Bitcoin Magazine kept under the personal/non-commercial v1 scope above; CoinTelegraph and Decrypt dropped because their terms forbid the automated collection this worker does. Polite-crawl mitigations remain (identifying User-Agent, ≥15-minute cadence, storing only title/URL/published_at, no republication; **conditional GET / ETag is deliberately not claimed or implemented**). Re-review the terms before any public or paid launch.
 
 ### Directive 5 — Delisting detection: `ccxt.MarketNotFound` does not exist in ccxt 4.5.94
 
@@ -313,7 +315,7 @@ curl -s https://pypi.org/pypi/APScheduler/json | python3 -c "import json,sys;d=j
   │       ▼                                                                                                        │
   │  Telegram notifier (httpx, owner chat only, 429 retry_after, 4096-char, startup test message D-13)             │
   │                                                                                                                │
-  │  news poller ──▶ 3 RSS feeds (CoinTelegraph/Decrypt/Bitcoin Magazine) ──▶ feedparser ──▶ dedupe by URL hash     │
+  │  news poller ──▶ 1 RSS feed (Bitcoin Magazine, terms-reviewed) ──▶ feedparser ──▶ dedupe by URL hash           │
   │                                                                         ▶ headlines (text+timestamps, OPS-03)  │
   │  dead-man ping ──▶ hc-ping.com ONLY on real progress (closed candle stored / clean sweep, D-14)                 │
   └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -485,7 +487,7 @@ The `jobs` sweep calls this every cycle; the DB `alert_state` table (written thr
 
 | Problem | Don't Build | Use Instead | Why |
 |---------|-------------|-------------|-----|
-| RSS/Atom parsing + date normalization | stdlib ElementTree per-source code | `feedparser` 6.0.14 | Three feeds, three shapes (CDATA variants, RFC-2822 pubDate, Atom vs RSS); feedparser normalizes dates to `published_parsed` and expands entities safely |
+| RSS/Atom parsing + date normalization | stdlib ElementTree hand-parser | `feedparser` 6.0.14 | RSS and Atom shapes (CDATA variants, RFC-2822 pubDate) differ across publishers; feedparser normalizes dates to `published_parsed` and expands entities safely, so a future source swap does not mean a new hand-rolled parser |
 | Retry/backoff for exchange calls | A new retry helper in the poller | `app.ingest.adapters.call_with_retry` (existing) | Already distinguishes rate-limit vs transport errors with 4× vs 1× backoff and injectable sleep — tested in Phase 2 |
 | Candle idempotency/append-only | Insert-if-absent code | `public.upsert_closed` (migration 0003) | The guard *is* the invariant; re-implementing it client-side would create the second write path Phase 1 forbids |
 | Pagination cursor math | Loop until empty page | `app.ingest.paginate.advance/plan_next/is_done` | Venues round `since` differently; the next-boundary rule is already unit-tested |
@@ -698,7 +700,7 @@ scheduler.add_job(
 | # | Claim | Section | Risk if Wrong |
 |---|-------|---------|---------------|
 | A1 | Closed-bar publication latency at 1h/4h/1d boundaries is the same as the measured 1-minute latency (≤~5 s). Measured only at 1m granularity. | Directive 1 | Over-trusting boundary+60s: a slower high-timeframe publication would cause first-miss retries (handled by D-02) but, if > grace, false overdue alerts |
-| A2 | The three RSS publishers' full Terms of Service permit automated polling. robots.txt (verified) allows `/feed` and `/rss`; publisher ToS pages were not individually read; no conditional-GET claim is made. | Directive 4 | Legal/ToS exposure; mitigation is polite crawling + storing only text/timestamps; the fail-safe drop rule applies if the user objects; ToS text remains a human checkpoint |
+| A2 | The RSS publisher's Terms of Service permit automated polling **within a personal, non-commercial v1 scope**. **RESOLVED 2026-12-17:** Bitcoin Magazine's ToS were read and approved for personal, non-commercial v1 use only (no display, no redistribution, re-review before public/paid launch); CoinTelegraph and Decrypt were dropped because their ToS forbid automated collection. robots.txt (verified) allows the feed path; no conditional-GET claim is made. | Directive 4 | Legal/ToS exposure on any public or paid launch; mitigation is polite crawling + storing only text/timestamps + no display/redistribution, and re-reviewing terms before launch |
 | A3 | Healthchecks.io free tier has no documented hard ping-rate limit (none found on pricing/FAQ pages); our ≤1/min throttle keeps usage ~1,440 pings/day. | Directive 3 | Ping throttling or account pressure; the throttle is self-imposed and the dead-man is a backstop channel, so failure is non-fatal |
 | A4 | The future VPS runs systemd-timesyncd (or equivalent) by default — verified on this host (`NTPSynchronized=yes`), representative of standard Ubuntu/Debian images but not proven for the chosen VPS. | Directive 7 | Undisciplined clock → Pitfall 2; mitigated by the 2-bar close confirmation + skew check |
 | A5 | Telegram health/status messages to the owner's private chat are permitted — no restriction found in Bot API docs/FAQ, but no explicit grant either. | Directive 2 | If Telegram objected, the fallback channels are deferred (CONTEXT defers email/SMS/Discord) — would need a channel decision |
@@ -717,8 +719,8 @@ scheduler.add_job(
    - **RESOLVED — OUT OF SCOPE this phase, deferred with rationale.** Option (a) holds: the CONTEXT.md boundary is authoritative for this phase and the WARNINGs are structurally un-catchable from the ingest role, so option (b) would add a table the phase does not require. No plan task builds it; the deferral is recorded in plan 09's unresolved spec-less edge items so a later phase can pick it up (reopen with `/gsd-discuss-phase` if drift persistence is wanted sooner).
 3. **Healthchecks ping cadence/period.** Recommended: progress-triggered pings throttled to ≤1/min, check period ~1 h (so the dead-man backstops silence rather than duplicating Telegram's 10-minute stream rule). Not a locked decision — worth one line of confirmation.
    - **RESOLVED — adopted as recommended.** Pings are progress-triggered and throttled to ≤1/min in `app/notify.py` (plan 08) and wired by the ingest worker (plan 09 task 1); the operator sets the check period to ~1 h during provisioning (plan 09 task 5).
-4. **Publisher ToS text review** for the three RSS sources (robots verified; see A2) — human checkpoint if the user wants legal review before go-live.
-   - **RESOLVED — robots verified live; a ToS text review is an operator option, not a planner task; conditional GET was removed from the claim.** Automated-access terms were confirmed from each publisher's `robots.txt` (allow `/feed` / `/rss`) and only the three research-approved sources are polled, with polite-crawl mitigations encoded in the plan (identifying UA, ≥15-min cadence, text+timestamps only, no republication). No conditional-GET/ETag claim remains in 03-05 or this research file. The optional legal read rides with the plan-09 provisioning checkpoint (timed before go-live); the fail-safe already drops a source whose terms cannot be confirmed (D-21).
+4. **Publisher ToS text review** for the RSS sources (robots verified; see A2) — human checkpoint if the user wants legal review before go-live.
+   - **RESOLVED 2026-12-17 — user read the Terms of Service and kept Bitcoin Magazine only.** Decrypt was dropped (ToS explicitly ban automated collection/access and caching without prior written consent); CoinTelegraph was dropped (ToS prohibit automated scraping and independent content pipelines without prior written authorization). Bitcoin Magazine is approved for **personal, non-commercial v1 use only** — headlines are never displayed or redistributed, and the terms must be **re-reviewed before any public or paid launch**. Automatic drop rules remain encoded in `app/ingest/news.py` (repeated 403/429, robots.txt change, takedown). No conditional-GET/ETag claim remains in 03-05 or this research file.
 5. **`ingest health` surface:** CLI only (D-15) — confirm no HTTP endpoint is wanted in this phase (the dashboard's freshness badge is Phase 6 UI-04).
    - **RESOLVED — CLI only.** Plan 07 ships the `ingest health` and `ingest audit` subcommands and no HTTP endpoint; the dashboard freshness badge is Phase 6 UI-04 and is listed as a deferred idea in CONTEXT.md.
 6. **Provisioning prerequisites (human tasks, not code):** create the Telegram bot via @BotFather, obtain the owner chat ID, and create the Healthchecks.io check + ping URL — all three are `.env`-only values; the plan should include a wizard-style setup step (or an explicit "operator does X" task), not silent skips.
@@ -740,7 +742,7 @@ scheduler.add_job(
 | api.telegram.org | Health alerts (ALERT-02/03) | ✓ (401 on invalid token proves reachability) | — | None in v1 (Telegram is the only channel, D-13) — a failure blocks the alerting feature, not ingest |
 | hc-ping.com (Healthchecks.io) | Dead-man's switch (D-14) | ✓ (reachable; HTTP 400 on bogus UUID path) | — | Self-hosted Healthchecks (BSD, Docker) if SaaS unsuitable |
 | systemd-timesyncd (or equivalent) | Clock discipline (D-04) | ✓ on this host (`NTPSynchronized=yes`) | — | chrony/ntpd; verify on the VPS at Phase 7 |
-| RSS feeds (3 sources) | OPS-03 | ✓ (all three fetched live) | — | Source swap within the same registry |
+| RSS feed (Bitcoin Magazine, 1 source) | OPS-03 | ✓ (fetched live; ToS reviewed 2026-12-17) | — | Source swap within the same registry (terms re-reviewed first) |
 
 **Missing dependencies with no fallback:**
 - Telegram bot token + owner chat ID, the `ALERTS_ENABLED=true` switch, and the Healthchecks ping URL — human-provisioned `.env` values. The plan includes the setup/checkpoint task; with `ALERTS_ENABLED=true` the worker's startup gate refuses to start if the token/chat is missing or wrong (D-13), and `ALERTS_ENABLED=false` explicitly logs/prints `alerts DISABLED`.
@@ -820,7 +822,7 @@ scheduler.add_job(
 ## Sources
 
 ### Primary (HIGH confidence)
-- Live probes this session, 2026-12-16 ~10:20–10:31 UTC: raw REST 1m klines on all three venues (forming-bar presence, OKX `confirm` flags, boundary publication latency), `fetch_ohlcv` 4h/1d through `app.ingest.adapters.make_client` (UTC alignment on all three), `fetch_time` (Binance 196 ms local skew), api.telegram.org (401 on invalid token), hc-ping.com (reachable), the three RSS feeds + their robots.txt (item counts and fields quoted) — evidence files under `/tmp/opencode/`
+- Live probes this session, 2026-12-16 ~10:20–10:31 UTC: raw REST 1m klines on all three venues (forming-bar presence, OKX `confirm` flags, boundary publication latency), `fetch_ohlcv` 4h/1d through `app.ingest.adapters.make_client` (UTC alignment on all three), `fetch_time` (Binance 196 ms local skew), api.telegram.org (401 on invalid token), hc-ping.com (reachable), the Bitcoin Magazine RSS feed + its robots.txt (item counts and fields quoted) — evidence files under `/tmp/opencode/`
 - Installed ccxt 4.5.94 source (`.venv/lib/python3*/site-packages/ccxt/`): `okx.py` 2677–2690 (`timezone=UTC` → `1Dutc` rewrite for duration ≥ 21600 s), `bybit.py:2237`, `okx.py:1924`, `binance.py:3388/3843` (`market.active` derivation), `fetch_time` implementations for all three venues, `hasattr` probes for error classes (`BadSymbol` present, `MarketNotFound` absent)
 - In-repo code (read this session): `app/ingest/adapters.py`, `app/ingest/backfill.py`, `app/ingest/paginate.py`, `app/workers/ingest.py`, `app/workers/jobs.py`, `app/db.py`, `app/healthcheck.py`, `app/domain/time.py`, `app/config.py`, `docker-compose.yml`, `alembic/versions/0003_timeframe_interval_and_upsert_closed.py`, `tests/conftest.py`, `pyproject.toml`, `.planning/STATE.md`, `.planning/ROADMAP.md`, `03-CONTEXT.md`, `REQUIREMENTS.md`
 - Official documentation fetched this session: OKX Get-Candlesticks (`confirm` field; `bar` UTC+8 vs `…utc` variants), Bybit Get Kline (`closePrice` unclosed semantics; interval list), Binance spot REST klines (`timeZone` default UTC), Telegram Bot API + Bots FAQ (4096, retry_after, per-chat/group/global limits), Healthchecks.io pricing + terms + FAQ (free tier, caveats, self-hosting), PostgreSQL explicit-locking §13.3.5 (session-level advisory locks), APScheduler 3.x userguide via Context7 (misfire_grace_time/coalesce/job defaults/timezone)
@@ -833,7 +835,7 @@ scheduler.add_job(
 - 1h/4h/1d-boundary publication latency extrapolated from measured 1m behavior (A1)
 
 ### Tertiary (LOW confidence)
-- Publisher Terms-of-Service text for the three RSS sources (not read; robots.txt verified) — A2
+- Publisher Terms-of-Service text: reviewed by the user 2026-12-17 for Bitcoin Magazine (kept, personal/non-commercial v1 only), CoinTelegraph and Decrypt (dropped) — see Directive 4 / A2
 - Future VPS clock discipline (systemd-timesyncd present on this host; image unverified) — A4
 - Proposed operational constants: jitter bound ~120 s, skew warn 5 s / halt 60 s, HC throttle 60 s, check period ~1 h — engineering proposals, not measured requirements (A8)
 

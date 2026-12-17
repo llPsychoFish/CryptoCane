@@ -120,7 +120,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   5. News headlines are stored in a background worker with timestamps and no sentiment scoring, and a query shows continuous coverage over a test window.
 
 **Artifact**: Running `ingest` service, post-kill gap-repair report, `ingest health` view output, Telegram health-alert transcript, headline coverage query.
-**Research**: thorough — REST polling only (no WebSockets/`ccxt.pro`, D-01); all three venues return the still-forming bar as their newest REST row, the just-closed bar is published within seconds of its boundary so boundary + 60s carries a wide margin, and 4h/1d boundaries are UTC-aligned on Binance, Bybit and OKX through the pinned ccxt; Telegram per-chat limits and the three research-approved RSS sources were verified live.
+**Research**: thorough — REST polling only (no WebSockets/`ccxt.pro`, D-01); all three venues return the still-forming bar as their newest REST row, the just-closed bar is published within seconds of its boundary so boundary + 60s carries a wide margin, and 4h/1d boundaries are UTC-aligned on Binance, Bybit and OKX through the pinned ccxt; Telegram per-chat limits and the one terms-reviewed RSS source (Bitcoin Magazine) was verified live and approved for personal non-commercial v1 use.
 **Plans**: 4/9 plans executed
 
 - [x] 03-01-PLAN.md
