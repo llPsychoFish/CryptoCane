@@ -5,15 +5,15 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: executing
-stopped_at: Completed 03-07-PLAN.md
-last_updated: "2026-12-17T12:31:13.106Z"
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-12-17T13:12:01.705Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 03 plan 06 completed
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 19
-  completed_plans: 17
+  completed_plans: 18
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 ## Current Position
 
 Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTING
-Plan: 7 of 9
+Plan: 8 of 9
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 03 plan 06 completed
 
@@ -73,6 +73,7 @@ Progress: [████████░░] 81%
 | Phase 03 P05 | 32 | 3 tasks | 4 files |
 | Phase 03 P06 | 45 | 2 tasks | 3 files |
 | Phase 03 P03-07 | 45min | 2 tasks | 5 files |
+| Phase 03 P03-08 | 45 | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -132,6 +133,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-07: ingest audit uses sweep.audit_gaps (same GAP_SQL as sweep, read-only, no adapter/writer passed)
 - [Phase ?]: 03-07: read_stream_heartbeat added to healthcheck.py as separate never-raises function; probe() unchanged
 - [Phase ?]: 03-07: Empty universe (no coins) returns 0 rows and exits non-zero with explicit note
+- [Phase ?]: 03-08: TELEGRAM_MAX_ATTEMPTS=4, PING_THROTTLE_SECONDS=60 as module constants; explicit branch policy for send_telegram (429 retry_after, 5xx/network backoff, other 4xx fail-fast); verify_telegram_config raises on failure; ping_progress throttles and swallows errors; ASSIGNMENT_RE extended for CHAT_ID|PING_URL; integration tests filter universe to test streams
 
 ### Pending Todos
 
@@ -192,6 +194,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-12-17T12:31:13.074Z
-Stopped at: Completed 03-07-PLAN.md
+Last session: 2026-12-17T13:12:01.675Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None
