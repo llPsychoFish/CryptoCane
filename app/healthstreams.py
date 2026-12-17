@@ -253,14 +253,31 @@ def decide_alerts(
 
 # --- Database helpers (NOT pure — these touch the engine) ---
 
-STREAM_HEALTH_SQL = """
+def _build_stream_health_sql(instruments: list[str]) -> str:
+    """Build the STREAM_HEALTH_SQL with instruments interpolated (config-sourced, safe).
+
+    Uses proper cross joins to enumerate the full universe (exchanges × instruments × timeframes).
+    Instruments are canonical format (e.g., BTC/USDT) from instrument_symbols.
+    Returns a query that produces 0 rows when instruments is empty.
+    """
+    # Convert base symbols to canonical instrument format (all USDT pairs for now)
+    canonical_instruments = [f"{coin}/USDT" for coin in instruments]
+    
+    if not canonical_instruments:
+        # Return a query that produces 0 rows
+        return """
+SELECT exchange, instrument, timeframe, last_closed_bar, next_due, status
+FROM (VALUES (NULL::text, NULL::text, NULL::text, NULL::timestamptz, NULL::timestamptz, NULL::text)) AS v(exchange, instrument, timeframe, last_closed_bar, next_due, status)
+WHERE false
+"""
+    
+    instruments_str = "','".join(canonical_instruments)
+    return f"""
 WITH universe AS (
-    SELECT u.exchange, u.instrument, u.timeframe
-    FROM (
-        SELECT unnest(ARRAY['binance','bybit','okx']) AS exchange,
-               unnest(ARRAY[%(instruments)s]) AS instrument,
-               unnest(ARRAY['1h','4h','1d']) AS timeframe
-    ) u
+    SELECT e.exchange, i.instrument, t.timeframe
+    FROM unnest(ARRAY['binance','bybit','okx']) AS e(exchange)
+    CROSS JOIN unnest(ARRAY['{instruments_str}']) AS i(instrument)
+    CROSS JOIN unnest(ARRAY['1h','4h','1d']) AS t(timeframe)
 ),
 state AS (
     SELECT
@@ -346,12 +363,14 @@ async def load_stream_health(engine: AsyncEngine) -> list[StreamHealth]:
     row at all — is still returned with a derived `next_due` and evaluated.
     An INNER join would silently hide exactly those streams.
     """
-    instruments = [coin for coin in load_universe().keys()]
-    instruments_str = "','".join(instruments)
+    from pathlib import Path
+    universe_path = Path("config/coin_universe.toml")
+    universe, _ = load_universe(universe_path)
+    instruments = list(universe.coins.keys())
 
-    params = {"instruments": instruments_str}
+    sql = _build_stream_health_sql(instruments)
     async with engine.connect() as conn:
-        rows = (await conn.execute(text(STREAM_HEALTH_SQL), params)).all()
+        rows = (await conn.execute(text(sql))).all()
 
     return [
         StreamHealth(

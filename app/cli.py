@@ -3,15 +3,17 @@
 
 Subcommands each use the least-privilege DSN for their job:
 
-    inspect           app role  (APP_DATABASE_URL)     SELECT only
-    write-sample      ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
+    inspect            app role  (APP_DATABASE_URL)     SELECT only
+    write-sample       ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
     try-write-unclosed ingest role (INGEST_DATABASE_URL) deliberate guard rejection
-    backfill          ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
-    calibrate         app role  (APP_DATABASE_URL)     SELECT + live order books; reports/ only
-    select-references app role  (APP_DATABASE_URL)     SELECT + live reads; prints only
-    screen            app role  (APP_DATABASE_URL)     SELECT + live reads; reports/ only
-    compare           app role  (APP_DATABASE_URL)     SELECT; reports/ only
-    seed              owner role (DATABASE_URL)         idempotent reference data
+    backfill           ingest role (INGEST_DATABASE_URL) EXECUTE upsert_closed only
+    calibrate          app role  (APP_DATABASE_URL)     SELECT + live order books; reports/ only
+    select-references  app role  (APP_DATABASE_URL)     SELECT + live reads; prints only
+    screen             app role  (APP_DATABASE_URL)     SELECT + live reads; reports/ only
+    compare            app role  (APP_DATABASE_URL)     SELECT; reports/ only
+    seed               owner role (DATABASE_URL)         idempotent reference data
+    ingest health      app role  (APP_DATABASE_URL)     SELECT only (read-only health view)
+    ingest audit       app role  (APP_DATABASE_URL)     SELECT only (read-only hole audit)
 
 `try-write-unclosed` drives the real database guard end-to-end and encodes the
 exit contract (RESEARCH Open Question #1): a 23514 rejection exits 3, an
@@ -37,6 +39,8 @@ Usage:
                               [--until ISO-8601] [--no-write] [--reports-dir DIR]
                               [--max-details N] [--top N]
     python -m app.cli seed
+    python -m app.cli ingest health
+    python -m app.cli ingest audit [--lookback-days N]
 """
 
 from __future__ import annotations
@@ -126,6 +130,220 @@ async def _inspect() -> int:
     if not rows:
         print("(no candles stored)")
     return 0
+
+
+def _build_ingest_health_sql(instruments: list[str]) -> str:
+    """Build the INGEST_HEALTH_SQL with instruments interpolated (config-sourced, safe).
+
+    Uses proper cross joins to enumerate the full universe (exchanges × instruments × timeframes).
+    Instruments are canonical format (e.g., BTC/USDT) from instrument_symbols.
+    Returns a query that produces 0 rows when instruments is empty.
+    """
+    # Convert base symbols to canonical instrument format (all USDT pairs for now)
+    canonical_instruments = [f"{coin}/USDT" for coin in instruments]
+    
+    if not canonical_instruments:
+        # Return a query that produces 0 rows
+        return (
+            "SELECT exchange, instrument, timeframe, last_closed_bar, next_due, "
+            "status, heartbeat_updated "
+            "FROM (VALUES (NULL::text, NULL::text, NULL::text, NULL::timestamptz, "
+            "NULL::timestamptz, NULL::text, NULL::timestamptz)) "
+            "AS v(exchange, instrument, timeframe, last_closed_bar, next_due, "
+            "status, heartbeat_updated) "
+            "WHERE false"
+        )
+    
+    instruments_str = "','".join(canonical_instruments)
+    return f"""
+WITH universe AS (
+    SELECT e.exchange, i.instrument, t.timeframe
+    FROM unnest(ARRAY['binance','bybit','okx']) AS e(exchange)
+    CROSS JOIN unnest(ARRAY['{instruments_str}']) AS i(instrument)
+    CROSS JOIN unnest(ARRAY['1h','4h','1d']) AS t(timeframe)
+),
+state AS (
+    SELECT
+        ss.exchange,
+        ss.instrument,
+        ss.timeframe,
+        ss.last_closed_bar,
+        ss.next_due,
+        ss.status,
+        ss.updated_at
+    FROM public.stream_state ss
+),
+latest_candle AS (
+    SELECT
+        c.exchange,
+        c.instrument,
+        c.timeframe,
+        max(c.open_time) AS last_candle_time
+    FROM public.candles c
+    GROUP BY c.exchange, c.instrument, c.timeframe
+),
+expected AS (
+    SELECT
+        u.exchange,
+        u.instrument,
+        u.timeframe,
+        COALESCE(s.last_closed_bar, lc.last_candle_time) AS last_closed_bar,
+        COALESCE(
+            s.next_due,
+            CASE
+                WHEN s.last_closed_bar IS NOT NULL
+                THEN s.last_closed_bar + public.timeframe_interval(u.timeframe)
+                WHEN lc.last_candle_time IS NOT NULL
+                THEN lc.last_candle_time + public.timeframe_interval(u.timeframe)
+                ELSE date_bin(
+                    public.timeframe_interval(u.timeframe),
+                    now(),
+                    TIMESTAMPTZ '1970-01-01 00:00:00+00'
+                )
+            END
+        ) AS next_due,
+        COALESCE(s.status, 'active') AS status,
+        s.updated_at AS heartbeat_updated
+    FROM universe u
+    LEFT JOIN state s
+        ON s.exchange = u.exchange
+       AND s.instrument = u.instrument
+       AND s.timeframe = u.timeframe
+    LEFT JOIN latest_candle lc
+        ON lc.exchange = u.exchange
+       AND lc.instrument = u.instrument
+       AND lc.timeframe = u.timeframe
+)
+SELECT exchange, instrument, timeframe, last_closed_bar, next_due, status, heartbeat_updated
+FROM expected
+ORDER BY exchange, instrument, timeframe
+"""
+
+
+def _format_age(last_closed_bar: datetime | None, now: datetime) -> str:
+    """Format the age of the newest closed bar as a human-readable string."""
+    if last_closed_bar is None:
+        return "never"
+    delta = now - last_closed_bar
+    total_seconds = int(delta.total_seconds())
+    if total_seconds < 60:
+        return f"{total_seconds}s"
+    minutes = total_seconds // 60
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h {minutes % 60}m"
+    days = hours // 24
+    return f"{days}d {hours % 24}h"
+
+
+async def _ingest_health(engine=None) -> int:
+    """Print per-stream newest closed candle + age + overdue + heartbeat (app role, read-only).
+
+    If ``engine`` is provided, use it (for testing). Otherwise create one from the app DSN.
+    """
+    from pathlib import Path
+
+    from app.config import get_settings
+    from app.configs.universe import load_universe
+    from app.db import app_engine
+    from app.domain import require_utc
+
+    owns_engine = engine is None
+    if owns_engine:
+        engine = app_engine()
+    try:
+        universe_path = Path("config/coin_universe.toml")
+        universe, _ = load_universe(universe_path)
+        instruments = list(universe.coins.keys())
+        sql = _build_ingest_health_sql(instruments)
+        async with engine.connect() as conn:
+            rows = (await conn.execute(text(sql))).all()
+    finally:
+        if owns_engine:
+            await engine.dispose()
+
+    now = require_utc(datetime.now(UTC))
+
+    # Table header
+    header = (
+        f"{'exchange':<10} {'instrument':<10} {'tf':<4} "
+        f"{'newest_closed_bar':<30} {'age':>10}  {'overdue':<8} {'heartbeat':<30}"
+    )
+    print(header)
+    print("-" * 110)
+
+    measured = 0
+    for row in rows:
+        exchange, instrument, timeframe, last_closed_bar, next_due, _status, heartbeat_updated = row
+        measured += 1
+        last_closed_str = last_closed_bar.isoformat() if last_closed_bar is not None else "never"
+        age_str = _format_age(last_closed_bar, now)
+        # Handle None next_due (shouldn't happen with the SQL, but be safe)
+        if next_due is None:
+            overdue = "unknown"
+        else:
+            next_due_utc = require_utc(next_due)
+            bar_missing = last_closed_bar is None or require_utc(last_closed_bar) < next_due_utc
+            overdue = "yes" if bar_missing and now >= next_due_utc + timedelta(minutes=10) else "no"
+        hb_str = heartbeat_updated.isoformat() if heartbeat_updated is not None else "none"
+        row_str = (
+            f"{exchange:<10} {instrument:<10} {timeframe:<4} "
+            f"{last_closed_str:<30} {age_str:>10}  {overdue:<8} {hb_str:<30}"
+        )
+        print(row_str)
+
+    if measured == 0:
+        print("(no stream state recorded)")
+
+    # Print explicit ALERTS_ENABLED status
+    settings = get_settings()
+    if settings.alerts_enabled:
+        print("alerts ENABLED (ALERTS_ENABLED=true)")
+    else:
+        print("alerts DISABLED (ALERTS_ENABLED=false)")
+
+    return health_exit_code(measured)
+
+
+async def _ingest_audit(lookback_days: int = 730, engine=None) -> int:
+    """Print read-only 2-year hole report (app role, read-only, no repairs).
+
+    If ``engine`` is provided, use it (for testing). Otherwise create one from the app DSN.
+    """
+    from app.db import app_engine
+    from app.ingest.sweep import audit_gaps
+
+    owns_engine = engine is None
+    if owns_engine:
+        engine = app_engine()
+    try:
+        gaps = await audit_gaps(engine, lookback_days=lookback_days)
+    finally:
+        if owns_engine:
+            await engine.dispose()
+
+    if not gaps:
+        print("(no holes found in the lookback window)")
+        return EXIT_OK
+
+    header = (
+        f"{'exchange':<10} {'instrument':<12} {'tf':<4} "
+        f"{'from':<30} {'to':<30} {'bars_missing':>12}"
+    )
+    print(header)
+    print("-" * 100)
+    for gap in gaps:
+        from_str = gap.open_time.isoformat()
+        to_str = gap.open_time.isoformat()  # single-slot gaps; from==to
+        row_str = (
+            f"{gap.exchange:<10} {gap.instrument:<12} {gap.timeframe:<4} "
+            f"{from_str:<30} {to_str:<30} {1:>12}"
+        )
+        print(row_str)
+
+    return EXIT_OK
 
 
 async def _write_sample() -> int:
@@ -263,6 +481,16 @@ def screen_exit_code(measured_coins: int) -> int:
     clean run, so it exits non-zero and writes no report.
     """
     return EXIT_OK if measured_coins else EXIT_OTHER_ERROR
+
+
+def health_exit_code(measured_streams: int) -> int:
+    """0 only when the query ran and returned at least one stream.
+
+    ``ingest health`` is meaningless when no stream state was recorded: the
+    report would print nothing and imply a clean run. That is a data failure,
+    not a clean run, so it exits non-zero with an explicit note.
+    """
+    return EXIT_OK if measured_streams else EXIT_OTHER_ERROR
 
 
 def _calm_exit_code(gate_results) -> int:
@@ -1633,6 +1861,25 @@ def main(argv: list[str] | None = None) -> int:
         "timeframe exceeds expected x2 (see --check-calm docstring in _check_calm)",
     )
 
+    # ingest subcommand (read-only health/audit views)
+    ingest_parser = sub.add_parser(
+        "ingest", help="ingestion health and audit (app role, read-only)"
+    )
+    ingest_sub = ingest_parser.add_subparsers(dest="ingest_command", required=True)
+    ingest_sub.add_parser(
+        "health",
+        help="print newest closed candle + age + overdue + heartbeat per stream (app role, SELECT)",
+    )
+    audit_parser = ingest_sub.add_parser(
+        "audit", help="print read-only hole report over lookback window (app role, SELECT)"
+    )
+    audit_parser.add_argument(
+        "--lookback-days",
+        type=int,
+        default=730,
+        help="lookback window in days (default: 730 for 2-year audit)",
+    )
+
     args = parser.parse_args(argv)
 
     if args.command == "inspect":
@@ -1653,6 +1900,11 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_compare(args))
     if args.command == "seed":
         return asyncio.run(_seed())
+    if args.command == "ingest":
+        if args.ingest_command == "health":
+            return asyncio.run(_ingest_health())
+        if args.ingest_command == "audit":
+            return asyncio.run(_ingest_audit(args.lookback_days))
 
     parser.error(f"unknown command: {args.command}")
     return 2  # unreachable; argparse.error exits
