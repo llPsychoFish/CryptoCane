@@ -21,6 +21,9 @@ COPY alembic ./alembic
 # Application code (importable as `app` because WORKDIR is /app).
 COPY app ./app
 
+# Config files (frozen references, thresholds, universe)
+COPY config ./config
+
 # Default service: the HTTP API. The ingest/jobs services override the command
 # with `python -m app.workers.{ingest,jobs}`; the Compose healthcheck runs
 # `python -m app.healthcheck`. All three use this one image.
