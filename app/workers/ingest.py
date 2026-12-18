@@ -34,7 +34,7 @@ from app.healthcheck import probe
 from app.healthstreams import heartbeat_stream
 from app.ingest import poller
 from app.ingest.adapters import get_adapter, make_client
-from app.ingest.paginate import advance
+from app.ingest.paginate import advance, plan_next
 from app.notify import ping_progress, verify_telegram_config
 
 logger = logging.getLogger(__name__)
@@ -146,64 +146,83 @@ async def _run_venue_task(
                     {"ex": venue, "inst": inst, "tf": tf},
                 )
                 last_open = rows.scalar_one_or_none()
-                if last_open is not None:
-                    resume_since = poller.plan_catch_up_since(
-                        int(last_open.timestamp() * 1000), tf_ms, poller.catch_up_limit
+                if last_open is None:
+                    continue
+                # Simple catch-up loop: bounded ≤200-bar window, paged so one
+                # request returns the whole catch-up page instead of one bar.
+                cursor = poller.plan_catch_up_since(
+                    int(last_open.timestamp() * 1000),
+                    tf_ms,
+                    poller.catch_up_limit,
+                    now_ms=int(datetime.now(UTC).timestamp() * 1000),
+                )
+                while True:
+                    if stop.is_set():
+                        return
+                    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+                    if cursor >= now_ms:
+                        break
+                    _since, limit = plan_next(
+                        cursor, tf_ms, poller.catch_up_limit, now_ms
                     )
-                    # Simple catch-up loop (no jitter, sequential)
-                    cursor = resume_since
-                    now_ms = int(now.timestamp() * 1000)
-                    while cursor < now_ms:
-                        if stop.is_set():
-                            return
+                    if limit <= 0:
+                        break
+                    try:
+                        rows_page = await asyncio.to_thread(
+                            adapter.fetch_page, native, tf, cursor, limit
+                        )
+                    except Exception as exc:  # noqa: BLE001 - catch-up failure logs, continues
+                        logger.warning(
+                            "catch-up fetch failed %s %s %s: %r",
+                            venue,
+                            inst,
+                            tf,
+                            exc,
+                        )
+                        break
+                    if not rows_page:
+                        break
+                    # Write every closed bar in the page. The newest row is
+                    # typically still forming (D-03); drop only that row.
+                    for bar in sorted(rows_page, key=lambda row: int(row[0])):
+                        bar_ms = int(bar[0])
+                        if bar_ms + tf_ms > now_ms:
+                            continue
+                        bar_open = poller.to_utc(bar_ms)
+                        params = {
+                            "exchange": venue,
+                            "instrument": inst,
+                            "timeframe": tf,
+                            "open_time": bar_open,
+                            "open": poller.to_decimal(bar[1]),
+                            "high": poller.to_decimal(bar[2]),
+                            "low": poller.to_decimal(bar[3]),
+                            "close": poller.to_decimal(bar[4]),
+                            "volume": poller.to_decimal(bar[5]),
+                        }
                         try:
-                            rows_page = await asyncio.to_thread(
-                                adapter.fetch_page, native, tf, cursor, poller.FETCH_BARS
-                            )
-                        except Exception as exc:  # noqa: BLE001 - catch-up failure logs, continues
+                            async with ingest_eng.begin() as wconn:
+                                written = bool(
+                                    (
+                                        await wconn.execute(
+                                            text(poller.UPSERT_SQL), params
+                                        )
+                                    ).scalar_one()
+                                )
+                            if written:
+                                next_due_val = bar_open + poller.timeframe_to_timedelta(tf)
+                                next_due[(inst, tf)] = next_due_val
+                        except Exception as exc:  # noqa: BLE001 - write failure logs, continues
                             logger.warning(
-                                "catch-up fetch failed %s %s %s: %r",
+                                "catch-up write failed %s %s %s: %r",
                                 venue,
                                 inst,
                                 tf,
                                 exc,
                             )
-                            break
-                        if not rows_page:
-                            break
-                        bar = poller.select_closed_bar(rows_page, tf_ms, now_ms)
-                        if bar is not None:
-                            bar_open = poller.to_utc(bar[0])
-                            params = {
-                                "exchange": venue,
-                                "instrument": inst,
-                                "timeframe": tf,
-                                "open_time": bar_open,
-                                "open": bar[1],
-                                "high": bar[2],
-                                "low": bar[3],
-                                "close": bar[4],
-                                "volume": bar[5],
-                            }
-                            try:
-                                async with ingest_eng.begin() as wconn:
-                                    written = bool(
-                                        (
-                                            await wconn.execute(text(poller.UPSERT_SQL), params)
-                                        ).scalar_one()
-                                    )
-                                if written:
-                                    next_due_val = bar_open + poller.timeframe_to_timedelta(tf)
-                                    next_due[(inst, tf)] = next_due_val
-                            except Exception as exc:  # noqa: BLE001 - write failure logs, continues
-                                logger.warning(
-                                    "catch-up write failed %s %s %s: %r",
-                                    venue,
-                                    inst,
-                                    tf,
-                                    exc,
-                                )
-                        cursor = advance(cursor, tf_ms)
+                    last_row_ms = max(int(row[0]) for row in rows_page)
+                    next_cursor = advance(last_row_ms, tf_ms)
+                    cursor = next_cursor if next_cursor > cursor else advance(cursor, tf_ms)
 
     logger.info("venue %s: catch-up complete, starting live poll", venue)
 

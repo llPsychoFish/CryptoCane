@@ -48,16 +48,18 @@ class _RecordingConnection:
     once the catch-up write has been observed.
     """
 
-    def __init__(self, last_open: datetime, recorded: list[dict], stop):
+    def __init__(self, last_open: datetime, recorded: list[dict], stop, stop_after: int = 1):
         self._last_open = last_open
         self._recorded = recorded
         self._stop = stop
+        self._stop_after = stop_after
 
     async def execute(self, statement, params=None):
         if not params or "open_time" not in params:
             return _Scalar(self._last_open)
         self._recorded.append(dict(params))
-        self._stop.set()
+        if len(self._recorded) >= self._stop_after:
+            self._stop.set()
         return _Scalar(True)
 
     async def __aenter__(self):
@@ -86,11 +88,13 @@ class _StubAdapter:
     def __init__(self, rows: list[list]):
         self._rows = rows
         self.client = object()
+        self.requests: list[tuple[int, int]] = []
 
     def native_symbol(self, instrument: str) -> str:
         return instrument.replace("/", "")
 
     def fetch_page(self, native_symbol: str, timeframe: str, since_ms: int, limit: int):
+        self.requests.append((since_ms, limit))
         return [list(row) for row in self._rows if row[0] >= since_ms][:limit]
 
 
@@ -154,3 +158,68 @@ async def test_catch_up_upsert_passes_aware_utc_open_time(caplog):
 def test_to_utc_is_reachable_through_the_poller_module():
     """``poller.to_utc`` is the conversion the worker relies on (re-exported name)."""
     assert poller.to_utc(0) == datetime(1970, 1, 1, tzinfo=UTC)
+
+
+async def test_catch_up_writes_every_closed_bar_in_one_bounded_page(caplog):
+    """Catch-up fetches the bounded page once and writes each closed bar in it.
+
+    Regression: the pre-fix loop requested ``FETCH_BARS`` (2) rows, wrote only
+    the newest closed bar, then advanced the cursor by one interval — so the
+    resume-point bar was skipped and a multi-day catch-up issued one exchange
+    request per bar (Bybit rate-limited it at retCode 10006).
+    """
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    last_open = now - timedelta(hours=4)
+    closed_opens = [last_open + timedelta(hours=i) for i in range(1, 4)]
+    forming_open = now
+
+    rows = [
+        [_epoch_ms(open_time), 100.0 + i, 101.0, 99.0, 100.5, 12.5]
+        for i, open_time in enumerate([*closed_opens, forming_open])
+    ]
+
+    recorded: list[dict] = []
+    stop = asyncio.Event()
+    conn = _RecordingConnection(
+        last_open=last_open, recorded=recorded, stop=stop, stop_after=3
+    )
+    adapter = _StubAdapter(rows)
+    venue_cfg = _VenueConfig(
+        venue="binance",
+        adapter=adapter,
+        instruments=["BTC/USDT"],
+        timeframes=[TIMEFRAME],
+    )
+
+    with caplog.at_level(logging.WARNING):
+        await _run_venue_task(
+            stop=stop,
+            ingest_eng=_FakeEngine(conn),
+            hc_client=None,
+            venue_cfg=venue_cfg,
+            settings=None,
+            rng=random.Random(0),
+            hc_throttle={"last": -1e18},
+            skew_state={"last_check": 0.0},
+            empty_counts={},
+            inactive_skipped=set(),
+        )
+
+    assert len(recorded) == 3, (
+        f"expected all three closed catch-up bars to be written, got "
+        f"{[p['open_time'] for p in recorded]!r}"
+    )
+    assert [p["open_time"] for p in recorded] == closed_opens
+    assert adapter.requests, "catch-up never called the adapter"
+    assert len(adapter.requests) == 1, (
+        f"catch-up should fetch the whole remaining window in one bounded page, "
+        f"not one request per bar: {adapter.requests!r}"
+    )
+    assert adapter.requests[0][1] == 3, (
+        "catch-up must request the remaining bounded window (3 bars here), "
+        f"not FETCH_BARS: {adapter.requests!r}"
+    )
+    assert all(p["open"].__class__.__name__ == "Decimal" for p in recorded), (
+        "catch-up OHLCV parameters must be Decimal like the live poll path"
+    )
+    assert "catch-up write failed" not in caplog.text
