@@ -460,14 +460,31 @@ async def _run(engine: AsyncEngine) -> None:
             )
             tasks.append(task)
 
-        # Wait for stop signal
+        # Wait for stop signal — or for a venue task to die. A crashed venue
+        # task must exit the worker (Compose restarts it) instead of leaving the
+        # container "healthy" while writing nothing.
+        stop_task = asyncio.create_task(stop.wait())
+        failed: list[BaseException] = []
         try:
-            await stop.wait()
+            await asyncio.wait(
+                [stop_task, *tasks], return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in tasks:
+                if task.done() and not task.cancelled():
+                    exc = task.exception()
+                    if exc is not None:
+                        failed.append(exc)
         finally:
             # Cancel all venue tasks
+            stop_task.cancel()
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(stop_task, *tasks, return_exceptions=True)
+
+        if failed:
+            for exc in failed:
+                logger.error("ingest venue task crashed: %r", exc)
+            raise RuntimeError(f"ingest venue task crashed: {failed[0]!r}")
 
     await engine.dispose()
 
