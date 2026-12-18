@@ -104,3 +104,36 @@ async def test_news_poll_job_opens_client_factory_as_async_context_manager(monke
     assert len(opened) == 1
     assert isinstance(opened[0], httpx.AsyncClient)
     assert opened[0].is_closed
+
+
+async def test_gap_sweep_ignores_retired_series_outside_active_universe(monkeypatch):
+    """TON/USDT is retired: its stored evidence candles are not swept as holes.
+
+    Regression: without the universe filter, the retired series' whole 30-day
+    window is handed to ``repair_gaps``, which hammers the exchange for ~930
+    unrepairable slots (and blocks the alert cycle behind it).
+    """
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    slot = now - timedelta(hours=3)
+    holes = [Gap("binance", "TON/USDT", "1h", slot)]
+
+    async def fake_find_gaps(engine, *, window_start, window_end, now=None):
+        return holes
+
+    async def fake_alert_cycle(*args, **kwargs):
+        return []
+
+    async def fake_ping(*args, **kwargs):
+        return None
+
+    repair = _Recorder()
+    monkeypatch.setattr(jobs_mod.sweep, "find_gaps", fake_find_gaps)
+    monkeypatch.setattr(jobs_mod.sweep, "repair_gaps", repair)
+    monkeypatch.setattr(jobs_mod, "run_alert_cycle", fake_alert_cycle)
+    monkeypatch.setattr(jobs_mod, "ping_progress", fake_ping)
+
+    await jobs_mod._gap_sweep_job(object(), object(), _settings(), object(), {"last": 0.0})
+
+    assert repair.calls == [], (
+        f"retired TON/USDT holes must not be repaired or recorded: {repair.calls!r}"
+    )

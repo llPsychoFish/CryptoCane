@@ -197,6 +197,18 @@ async def _gap_sweep_job(
             now=now,
         )
 
+        # The sweep covers supported streams only: the committed universe
+        # (base tickers) expanded to canonical BASE/USDT. Retired series keep
+        # their stored evidence candles but are not active streams — without
+        # this filter TON/USDT's 30-day window looks like ~930 phantom holes
+        # hammered at Binance on every sweep.
+        from app.configs.universe import load_universe
+
+        universe, _ = load_universe("config/coin_universe.toml")
+        instruments = [f"{coin}/USDT" for coin in universe.coins]
+        active_instruments = set(instruments)
+        all_holes = [h for h in all_holes if h.instrument in active_instruments]
+
         if not all_holes:
             # Clean sweep — DB query only, no exchange contact (D-05)
             logger.info("gap sweep: clean (no holes)")
@@ -212,10 +224,6 @@ async def _gap_sweep_job(
             return
 
         # Classify: venue-wide outage vs exchange-side gap (D-07)
-        from app.configs.universe import load_universe
-        universe, _ = load_universe("config/coin_universe.toml")
-        # Universe keys are base tickers (BTC); gaps carry canonical BTC/USDT.
-        instruments = [f"{coin}/USDT" for coin in universe.coins]
         all_pairs_for_venue = {
             "binance": instruments,
             "bybit": instruments,
