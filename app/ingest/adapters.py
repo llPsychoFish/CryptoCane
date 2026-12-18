@@ -169,19 +169,29 @@ def fetch_quote_volume(adapter: VenueAdapter, instrument: str, days: int = 30) -
 
 
 def make_client(venue: str) -> ccxt.Exchange:
-    """Build a rate-limited ccxt client for ``venue`` and load its markets once."""
+    """Build a rate-limited ccxt client for ``venue`` and load its markets once.
+
+    ``load_markets`` is a startup network call. Transient transport failures
+    (read timeout, dropped connection, rate limit) are retried through the
+    shared bounded-backoff helper so one boot-time blip does not crash the
+    ingest worker.
+    """
     if venue not in PAGE_SIZE:
         raise ValueError(
             f"unknown venue {venue!r}; expected one of {sorted(PAGE_SIZE)}"
         )
-    client = getattr(ccxt, venue)({"enableRateLimit": True})
-    if venue == "okx":
-        # D-07: set the fetchOHLCV timezone explicitly instead of trusting the
-        # default, and pin ccxt — the "1d" -> "1Dutc" rewrite is adapter
-        # behaviour, not something this code controls.
-        client.options["fetchOHLCV"] = {"timezone": "UTC"}
-    client.load_markets()  # once per process, never per pair
-    return client
+
+    def build() -> ccxt.Exchange:
+        client = getattr(ccxt, venue)({"enableRateLimit": True})
+        if venue == "okx":
+            # D-07: set the fetchOHLCV timezone explicitly instead of trusting the
+            # default, and pin ccxt — the "1d" -> "1Dutc" rewrite is adapter
+            # behaviour, not something this code controls.
+            client.options["fetchOHLCV"] = {"timezone": "UTC"}
+        client.load_markets()  # once per process, never per pair
+        return client
+
+    return call_with_retry(build)
 
 
 @dataclass(frozen=True)

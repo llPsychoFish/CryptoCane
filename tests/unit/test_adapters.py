@@ -133,6 +133,38 @@ def test_make_client_okx_sets_utc_timezone(monkeypatch):
     assert client.options["fetchOHLCV"]["timezone"] == "UTC"
 
 
+def test_make_client_retries_transient_load_markets_failure(monkeypatch):
+    """A single boot-time read timeout must not crash the ingest worker.
+
+    Regression: the pre-fix ``make_client`` called ``load_markets()`` once, so
+    a Binance exchangeInfo timeout raised out of worker startup and relied on
+    Compose to restart the whole container.
+    """
+    attempts: list[int] = []
+
+    class _FlakyBinance:
+        def __init__(self, options):
+            self.options = options
+
+        def load_markets(self):
+            attempts.append(1)
+            if len(attempts) < 2:
+                raise ccxt.RequestTimeout(
+                    "binance GET https://api.binance.com/api/v3/exchangeInfo"
+                )
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(ccxt, "binance", _FlakyBinance)
+    monkeypatch.setattr("time.sleep", sleeps.append)
+
+    client = make_client("binance")
+
+    assert isinstance(client, _FlakyBinance)
+    assert client.options["enableRateLimit"] is True
+    assert len(attempts) == 2
+    assert len(sleeps) == 1
+
+
 def test_transient_network_error_is_retried_then_succeeds():
     calls: list[int] = []
     delays: list[float] = []
