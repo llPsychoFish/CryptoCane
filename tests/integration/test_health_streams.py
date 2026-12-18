@@ -20,11 +20,20 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.cli import _ingest_health, health_exit_code
+from app.config import get_settings
 from app.configs.universe import load_universe
 from app.healthstreams import load_stream_health
 from app.seed import apply_seed
 
 pytestmark = pytest.mark.db
+
+
+@pytest.fixture(autouse=True)
+def _reset_settings_cache():
+    """Settings are lru_cached process-wide: never let one test's env leak into the next."""
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 OHLCV = (
     Decimal("100000"),
@@ -123,9 +132,14 @@ async def ingest_engine(test_dsns: dict[str, str]):
 
 
 async def test_ingest_health_reports_fresh_and_stale_streams(
-    owner_conn, app_engine, capsys
+    owner_conn, app_engine, capsys, monkeypatch
 ):
-    """Fresh 1h stream not overdue; stale 1d stream flagged overdue (D-10)."""
+    """Fresh 1h stream not overdue; stale 1d stream flagged overdue (D-10).
+
+    Sets ALERTS_ENABLED=false explicitly so the status-line assertion does not
+    depend on the developer's ambient .env (the VPS soak sets it true).
+    """
+    monkeypatch.setenv("ALERTS_ENABLED", "false")
     anchor = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 
     # Fresh 1h stream: newest closed bar is anchor - 1h (just closed)
