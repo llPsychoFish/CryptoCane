@@ -11,6 +11,9 @@ venv/
 .env
 .env.*
 !.env.example
+cred.txt
+*.pem
+*.key
 
 # Node / frontend build output
 node_modules/
