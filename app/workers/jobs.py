@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from app.config import get_settings
 from app.db import app_engine, ingest_engine
 from app.healthstreams import (
+    OVERDUE_GRACE,
     load_alert_state,
     load_stream_health,
     persist_alert_outcomes,
@@ -186,15 +187,22 @@ async def _gap_sweep_job(
     """Gap sweep: find_gaps -> classify -> repair_gaps -> alert cycle (D-05/D-06/D-07/D-11/D-12)."""
     try:
         now = datetime.now(UTC)
-        window_start = now - timedelta(days=sweep.LOOKBACK_DAYS)
-        window_end = now
+        # Leave bars still inside the D-10 settle/overdue grace to live ingest:
+        # its poll runs at boundary + 60 s with up to 120 s per-pair jitter.
+        # Sweeping fresher slots races that poll, fills normal bars as "venue
+        # outages" in repair_log, and makes ingest see written=false so it never
+        # records stream_state heartbeats. After the grace, a missing bar is a
+        # real sweep/alert candidate.
+        settle_now = now - OVERDUE_GRACE
+        window_start = settle_now - timedelta(days=sweep.LOOKBACK_DAYS)
+        window_end = settle_now
 
         # Find gaps across all venues/instruments/timeframes
         all_holes = await sweep.find_gaps(
             app_eng,
             window_start=window_start,
             window_end=window_end,
-            now=now,
+            now=settle_now,
         )
 
         # The sweep covers supported streams only: the committed universe

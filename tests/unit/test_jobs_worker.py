@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import httpx
 
 from app.configs.universe import load_universe
+from app.healthstreams import OVERDUE_GRACE
 from app.ingest.sweep import Gap
 from app.workers import jobs as jobs_mod
 
@@ -136,4 +137,44 @@ async def test_gap_sweep_ignores_retired_series_outside_active_universe(monkeypa
 
     assert repair.calls == [], (
         f"retired TON/USDT holes must not be repaired or recorded: {repair.calls!r}"
+    )
+
+
+async def test_gap_sweep_excludes_bars_inside_live_poll_settle_window(monkeypatch):
+    """Freshly closed bars belong to live ingest until the overdue grace passes.
+
+    Regression: the 12:00:18 sweep repaired all 72 bars that closed at 12:00,
+    before ingest's 12:01+jitter poll. It recorded normal live bars as
+    venue-wide outage repairs, and ingest then saw ``written=false`` and never
+    recorded stream_state heartbeats.
+    """
+    captured: dict[str, object] = {}
+
+    async def fake_find_gaps(engine, *, window_start, window_end, now=None):
+        captured.update(window_start=window_start, window_end=window_end, now=now)
+        return []
+
+    async def fake_alert_cycle(*args, **kwargs):
+        return []
+
+    async def fake_ping(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(jobs_mod.sweep, "find_gaps", fake_find_gaps)
+    monkeypatch.setattr(jobs_mod, "run_alert_cycle", fake_alert_cycle)
+    monkeypatch.setattr(jobs_mod, "ping_progress", fake_ping)
+
+    before = datetime.now(UTC)
+    await jobs_mod._gap_sweep_job(object(), object(), _settings(), object(), {"last": 0.0})
+    after = datetime.now(UTC)
+
+    cutoff = captured["now"]
+    assert isinstance(cutoff, datetime)
+    assert before - OVERDUE_GRACE <= cutoff <= after - OVERDUE_GRACE, (
+        f"gap sweep must treat bars newer than {OVERDUE_GRACE} as not "
+        f"yet missing; got cutoff={cutoff!r} (now ~{before!r})"
+    )
+    assert captured["window_end"] == cutoff
+    assert captured["window_start"] == cutoff - timedelta(
+        days=jobs_mod.sweep.LOOKBACK_DAYS
     )
