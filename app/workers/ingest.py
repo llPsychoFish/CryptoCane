@@ -404,7 +404,9 @@ async def _run(engine: AsyncEngine) -> None:
     universe_path = "config/coin_universe.toml"
     from app.configs.universe import load_universe
     universe, _ = load_universe(universe_path)
-    instruments = list(universe.coins.keys())
+    # The universe is keyed by base ticker (BTC, ETH, ...); the venue adapters
+    # and stream_state/candles rows use the canonical "BTC/USDT" form.
+    instruments = [f"{coin}/USDT" for coin in universe.coins]
     timeframes = ["1h", "4h", "1d"]
 
     venue_adapters = [get_adapter(v, make_client(v)) for v in venues]
