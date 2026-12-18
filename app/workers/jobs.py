@@ -214,7 +214,8 @@ async def _gap_sweep_job(
         # Classify: venue-wide outage vs exchange-side gap (D-07)
         from app.configs.universe import load_universe
         universe, _ = load_universe("config/coin_universe.toml")
-        instruments = list(universe.coins.keys())
+        # Universe keys are base tickers (BTC); gaps carry canonical BTC/USDT.
+        instruments = [f"{coin}/USDT" for coin in universe.coins]
         all_pairs_for_venue = {
             "binance": instruments,
             "bybit": instruments,
@@ -230,17 +231,36 @@ async def _gap_sweep_job(
             if not venue_holes:
                 continue
 
-            adapter = get_adapter(venue, make_client(venue))
-
-            # Repair exchange-side gaps
+            # Exchange-side holes: covered by a per-pair classified range
             ex_gaps = [
-                h for h in venue_holes if any(
-                    h.instrument == eg.instrument
-                    and h.timeframe == eg.timeframe
-                    and h.open_time == eg.open_time
+                h
+                for h in venue_holes
+                if any(
+                    eg.instrument == h.instrument
+                    and eg.timeframe == h.timeframe
+                    and eg.from_time <= h.open_time <= eg.to_time
                     for eg in exchange_side
+                    if eg.exchange == venue
                 )
             ]
+            # Venue-wide holes: covered by a venue-wide classified range
+            vw_gaps = [
+                h
+                for h in venue_holes
+                if any(
+                    vw.timeframe == h.timeframe
+                    and h.instrument in vw.instruments
+                    and vw.from_time <= h.open_time <= vw.to_time
+                    for vw in venue_wide
+                    if vw.exchange == venue
+                )
+            ]
+
+            if not ex_gaps and not vw_gaps:
+                continue
+
+            adapter = get_adapter(venue, make_client(venue))
+
             if ex_gaps:
                 await sweep.repair_gaps(
                     ingest_eng,
@@ -250,15 +270,6 @@ async def _gap_sweep_job(
                     now=now,
                 )
 
-            # Repair venue-wide outages (if any holes remain for this venue)
-            vw_gaps = [
-                h for h in venue_holes if any(
-                    h.instrument == vw.instruments[0]
-                    and h.timeframe == vw.timeframe
-                    and vw.from_time <= h.open_time <= vw.to_time
-                    for vw in venue_wide
-                )
-            ]
             if vw_gaps:
                 await sweep.repair_gaps(
                     ingest_eng,
@@ -293,7 +304,9 @@ async def _news_poll_job(
     try:
         from app.ingest.news import DEFAULT_SOURCE_HEALTH
 
-        async def client_factory():
+        def client_factory() -> httpx.AsyncClient:
+            # run_news_poll opens the factory result with ``async with`` —
+            # httpx.AsyncClient itself is the async context manager.
             return httpx.AsyncClient(timeout=30.0, headers={"User-Agent": "CryptoCane/0.1"})
 
         results = await run_news_poll(app_eng, client_factory, NEWS_SOURCES, DEFAULT_SOURCE_HEALTH)
