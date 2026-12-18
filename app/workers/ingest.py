@@ -209,6 +209,20 @@ async def _run_venue_task(
                                         )
                                     ).scalar_one()
                                 )
+                                if written:
+                                    tf_delta = poller.timeframe_to_timedelta(tf)
+                                    next_boundary = poller.next_boundary_after(
+                                        bar_open + tf_delta, tf
+                                    )
+                                    await heartbeat_stream(
+                                        wconn,
+                                        exchange=venue,
+                                        instrument=inst,
+                                        timeframe=tf,
+                                        last_closed_bar=bar_open,
+                                        next_due=next_boundary,
+                                        status="active",
+                                    )
                             if written:
                                 next_due_val = bar_open + poller.timeframe_to_timedelta(tf)
                                 next_due[(inst, tf)] = next_due_val

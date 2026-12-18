@@ -53,8 +53,12 @@ class _RecordingConnection:
         self._recorded = recorded
         self._stop = stop
         self._stop_after = stop_after
+        self.heartbeats: list[dict] = []
 
     async def execute(self, statement, params=None):
+        if "record_heartbeat" in str(statement):
+            self.heartbeats.append(dict(params or {}))
+            return _Scalar(None)
         if not params or "open_time" not in params:
             return _Scalar(self._last_open)
         self._recorded.append(dict(params))
@@ -223,3 +227,63 @@ async def test_catch_up_writes_every_closed_bar_in_one_bounded_page(caplog):
         "catch-up OHLCV parameters must be Decimal like the live poll path"
     )
     assert "catch-up write failed" not in caplog.text
+
+
+async def test_catch_up_records_stream_heartbeat_for_each_written_bar():
+    """Catch-up must refresh stream_state, not only append candles.
+
+    Regression: catch-up upserted closed bars without calling heartbeat_stream,
+    leaving any existing stream_state row with a stale last_closed_bar/next_due
+    after a worker restart — load_stream_health could then report the stream
+    overdue even though catch-up had just stored its newer bars.
+    """
+    now = datetime.now(UTC)
+    anchor = now.replace(minute=0, second=0, microsecond=0)
+    last_open = anchor - timedelta(hours=4)
+    closed_opens = [anchor - timedelta(hours=3), anchor - timedelta(hours=2)]
+    rows = [
+        [_epoch_ms(open_time), 100.0 + i, 101.0, 99.0, 100.5, 12.5]
+        for i, open_time in enumerate(closed_opens)
+    ]
+
+    recorded: list[dict] = []
+    stop = asyncio.Event()
+    conn = _RecordingConnection(
+        last_open=last_open, recorded=recorded, stop=stop, stop_after=2
+    )
+    venue_cfg = _VenueConfig(
+        venue="binance",
+        adapter=_StubAdapter(rows),
+        instruments=["BTC/USDT"],
+        timeframes=[TIMEFRAME],
+    )
+
+    await _run_venue_task(
+        stop=stop,
+        ingest_eng=_FakeEngine(conn),
+        hc_client=None,
+        venue_cfg=venue_cfg,
+        settings=None,
+        rng=random.Random(0),
+        hc_throttle={"last": -1e18},
+        skew_state={"last_check": 0.0},
+        empty_counts={},
+        inactive_skipped=set(),
+    )
+
+    assert len(recorded) == 2
+    assert len(conn.heartbeats) == 2, (
+        "catch-up must record one stream_state heartbeat per written bar; "
+        f"got {conn.heartbeats!r}"
+    )
+    assert [hb["last_closed_bar"] for hb in conn.heartbeats] == closed_opens
+    assert [hb["next_due"] for hb in conn.heartbeats] == [
+        open_time + timedelta(hours=2) for open_time in closed_opens
+    ]
+    assert all(
+        hb["exchange"] == "binance"
+        and hb["instrument"] == "BTC/USDT"
+        and hb["timeframe"] == TIMEFRAME
+        and hb["status"] == "active"
+        for hb in conn.heartbeats
+    )
