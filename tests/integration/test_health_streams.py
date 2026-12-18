@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.cli import _ingest_health, health_exit_code
 from app.config import get_settings
 from app.configs.universe import load_universe
-from app.healthstreams import load_stream_health
+from app.healthstreams import is_overdue, load_stream_health
 from app.seed import apply_seed
 
 pytestmark = pytest.mark.db
@@ -231,6 +231,32 @@ async def test_ingest_health_stream_with_candles_no_heartbeat(
     assert "4h" in out
     # next_due should be derived from candle_time + 4h
     assert "overdue" in out.lower()
+
+
+async def test_derived_next_due_matches_ingest_heartbeat_semantics(
+    owner_conn, app_engine
+):
+    """No-state stream: next_due is the next bar's close (open + 2*tf).
+
+    Regression: deriving ``last_candle_time + tf`` points at the close of the
+    bar already stored, so every stream without a ``stream_state`` row looked
+    overdue 10 min later and the 11:27 alert cycle sent three false venue
+    collapse alerts.
+    """
+    anchor = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    candle_time = anchor - timedelta(hours=6)
+    await _insert_candle(owner_conn, "bybit", "SOL/USDT", "4h", candle_time)
+
+    streams = await load_stream_health(app_engine)
+    stream = next(
+        s
+        for s in streams
+        if (s.exchange, s.instrument, s.timeframe) == ("bybit", "SOL/USDT", "4h")
+    )
+
+    assert stream.last_closed_bar == candle_time
+    assert stream.next_due == candle_time + timedelta(hours=8)
+    assert not is_overdue(anchor, stream)
 
 
 async def test_ingest_health_empty_universe_exits_nonzero(

@@ -309,8 +309,10 @@ expected AS (
             CASE
                 WHEN s.last_closed_bar IS NOT NULL
                 THEN s.last_closed_bar + public.timeframe_interval(u.timeframe)
+                     + public.timeframe_interval(u.timeframe)
                 WHEN lc.last_candle_time IS NOT NULL
                 THEN lc.last_candle_time + public.timeframe_interval(u.timeframe)
+                     + public.timeframe_interval(u.timeframe)
                 ELSE date_bin(
                     public.timeframe_interval(u.timeframe),
                     now(),
