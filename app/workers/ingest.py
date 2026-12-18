@@ -350,7 +350,8 @@ async def _run_venue_task(
                 next_due[(inst, tf)] = now + timedelta(seconds=30)
                 continue
 
-            # Write via upsert_closed
+            # Write via upsert_closed; when a new bar lands, update stream_state
+            # in the same transaction so heartbeat and bar are atomic.
             params = {
                 "exchange": venue,
                 "instrument": inst,
@@ -362,29 +363,31 @@ async def _run_venue_task(
                 "close": poller.to_decimal(bar[4]),
                 "volume": poller.to_decimal(bar[5]),
             }
+            closed_time = poller.to_utc(bar[0])
+            tf_delta = poller.timeframe_to_timedelta(tf)
+            next_boundary = poller.next_boundary_after(closed_time + tf_delta, tf)
+            written = False
             try:
                 async with ingest_eng.begin() as wconn:
                     result = await wconn.execute(text(poller.UPSERT_SQL), params)
                     written = bool(result.scalar_one())
+                    if written:
+                        await heartbeat_stream(
+                            wconn,
+                            exchange=venue,
+                            instrument=inst,
+                            timeframe=tf,
+                            last_closed_bar=closed_time,
+                            next_due=next_boundary,
+                            status="active",
+                        )
             except Exception as exc:  # noqa: BLE001 - write failure logs, continues
                 logger.warning("write failed %s: %r", pair_key, exc)
                 next_due[(inst, tf)] = now + timedelta(seconds=60)
                 continue
 
             if written:
-                # Progress: record heartbeat and ping Healthchecks (D-14)
-                closed_time = poller.to_utc(bar[0])
-                tf_delta = poller.timeframe_to_timedelta(tf)
-                next_boundary = poller.next_boundary_after(closed_time + tf_delta, tf)
-                await heartbeat_stream(
-                    wconn,
-                    exchange=venue,
-                    instrument=inst,
-                    timeframe=tf,
-                    last_closed_bar=poller.to_utc(bar[0]),
-                    next_due=next_boundary,
-                    status="active",
-                )
+                # Progress: ping Healthchecks after bar + heartbeat commit (D-14)
                 await ping_progress(
                     hc_client,
                     settings.healthchecks_ping_url,
