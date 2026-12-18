@@ -173,11 +173,12 @@ async def _run_venue_task(
                             break
                         bar = poller.select_closed_bar(rows_page, tf_ms, now_ms)
                         if bar is not None:
+                            bar_open = poller.to_utc(bar[0])
                             params = {
                                 "exchange": venue,
                                 "instrument": inst,
                                 "timeframe": tf,
-                                "open_time": bar[0],
+                                "open_time": bar_open,
                                 "open": bar[1],
                                 "high": bar[2],
                                 "low": bar[3],
@@ -192,7 +193,7 @@ async def _run_venue_task(
                                         ).scalar_one()
                                     )
                                 if written:
-                                    next_due_val = bar[0] + poller.timeframe_to_timedelta(tf)
+                                    next_due_val = bar_open + poller.timeframe_to_timedelta(tf)
                                     next_due[(inst, tf)] = next_due_val
                             except Exception as exc:  # noqa: BLE001 - write failure logs, continues
                                 logger.warning(
