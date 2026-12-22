@@ -6,9 +6,9 @@ current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: awaiting_soak
 stopped_at: Soak started 2026-12-22T11:12:57Z — code frozen for 24–48h
-last_updated: "2026-12-22T11:16:00.000Z"
+last_updated: "2026-12-22T11:36:00.000Z"
 last_activity: 2026-12-22
-last_activity_desc: Committed pending code (launch universe, collapsed-alert cooldown), explicit DNS via compose, real `.env` provisioned and startup Telegram test delivered; live soak started 2026-12-22T11:12:57Z
+last_activity_desc: Soak running clean; observer moved to persistent home folder with per-timeframe boundary-delay capture; laptop kept awake (gsettings + systemd-inhibit); container restart policies set; revised order recorded: 24h clean through 00:00 UTC, then container kill -> laptop sleep -> Healthchecks.io
 progress:
   total_phases: 3
   completed_phases: 2
@@ -36,10 +36,23 @@ Progress: [████████████████████] 19/19 (
 
 ## Phase 3 Soak (active)
 
-- **Soak start (UTC):** `2026-12-22T11:12:57Z` (containers started; runtime matches commit `c33673f`)
+- **Soak start (UTC):** `2026-12-22T11:12:57Z` (containers started; runtime matches commit `c33673f`; docs at `90173ed`)
 - **Code freeze:** active — any rebuild or code change restarts the clock
-- **Target window:** 24–48h (earliest end `2026-12-23T11:12:57Z`; must cross 00:00 UTC and the 4-hour boundaries)
-- **Baseline:** 24 launch streams at 1h (8 coins × 3 venues); `ALERTS_ENABLED=true`; startup Telegram test delivered `2026-12-22T11:15Z`; explicit DNS `1.1.1.1`/`8.8.8.8` in compose for api/ingest/jobs; no `/etc/hosts` exchange entries
+- **Clean first 24h:** do NOT run deliberate Drills before the clean window completes. Earliest 24h completion: `2026-12-23T11:12:57Z`; the window must also cross the `2026-12-23T00:00:00Z` UTC daily boundary. No deliberate alerts, container kills or sleep tests during this window.
+- **Target window:** 24–48h (must cross 00:00 UTC and the 4-hour boundaries).
+- **Baseline:** 24 launch streams at 1h (8 coins × 3 venues, 72 stream_state rows total); `ALERTS_ENABLED=true`; startup Telegram test delivered `2026-12-22T11:15Z`; explicit DNS `1.1.1.1`/`8.8.8.8` in compose for api/ingest/jobs; no `/etc/hosts` exchange entries.
+- **Observer (persistent):** `/home/psychofsih/.local/share/cryptocane/soak/soak_day1.jsonl` (script `soak_watch.py`, PID in `soak_watch.pid`, outside git). One JSON snapshot every 5 min; captures launch stream health, per-timeframe expected bar presence + arrival delay (`ingested_at - bar close`), duplicates, `repair_log`, `alert_state`, container status and ingest/jobs error-line counts. First 3 samples were copied over from the old `/tmp/opencode/soak_day1.jsonl`; new watcher started `2026-12-22T11:31:53Z` with the enhanced fields.
+- **Boundary checks to report:**
+  - `2026-12-22T12:00:00Z`: new 1h bar at `11:00Z` and new 4h bar at `08:00Z` for all 24 streams in each timeframe, arriving within ~2 minutes of close.
+  - `2026-12-23T00:00:00Z`: new 1h bar at `23:00Z`, new 4h bar at `20:00Z`, and the first new 1d bar at `2026-12-22T00:00:00Z` for all 24 streams.
+  - Across the window: zero alerts apart from drills (none during clean window), zero duplicate candle keys, `repair_log` flat (0 entries since soak start), no error/warn log lines.
+- **Laptop kept awake:** AC online, battery Full 100%; GNOME power settings set lid-close AC/battery = `nothing`, inactive sleep type = `nothing`, timeouts 0; persistent `systemd-inhibit --what=handle-lid-switch:idle:sleep --mode=block` launch (PID in `/home/psychofsih/.local/share/cryptocane/soak/inhibit.pid`). Unattended-upgrades enabled but `Automatic-Reboot` is false/unset and `/var/run/reboot-required` is absent (no automatic restart expected); snap refresh timer active (does not reboot the machine). Rootless Docker user service enabled with `Linger=yes`; all four containers now have `restart: unless-stopped` (postgres/api updated at runtime via `docker update`; no code/compose change).
+- **Visual confirmations pending user:** Telegram chat must show the startup test message(s) (Bot API `DELIVERED`/2xx does not prove the user saw them; Bot API cannot read outbound bot messages); Healthchecks.io page must show recent pings and notifications must reach the user (dashboard requires user login).
+- **Manual drills (after clean 24h only), in this order — record each start/end UTC in this file:**
+  1. Containers kill test (stop ingest 15–20 min across a boundary, expect one collapsed/stream alert after grace + one recovery on restart; restart container).
+  2. Laptop sleep test (suspend via lid or `systemctl suspend`; missed bars repaired with `repair_log` entries; resume and verify).
+  3. Healthchecks.io dead-man's-switch test (stop worker pings past the grace; verify late notification, then resume).
+  - Then `ingest audit` and only afterward `/gsd-verify-work 3`. Do NOT run `/gsd-execute-phase 03` or `/gsd-verify-work 3` before soak observations + manual checks exist.
 
 ## Performance Metrics
 
@@ -148,11 +161,12 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 ### Pending Todos
 
-- [ ] Soak re-baseline on the current code: STARTED 2026-12-22T11:12:57Z on frozen commit `c33673f`; re-baseline at 24 streams for 1h (8 launch coins × 3 venues), 24–48h total; must cross the 00:00 UTC daily boundary and the 4-hour boundaries.
-- [ ] Real container-kill test: stop the ingest container for 15–20 minutes with the real stack; expect a single alert about 10 minutes after the missed bar and one recovery after restart; record the exact times.
-- [ ] Laptop-sleep test: missed bars repaired, with entries in `repair_log`.
-- [ ] Healthchecks.io dead-man's test.
-- [ ] `ingest audit` after the soak, then `/gsd-verify-work 3`.
+- [ ] Soak re-baseline on the current code: STARTED 2026-12-22T11:12:57Z on frozen commit `c33673f`; run clean and untouched until at least `2026-12-23T11:12:57Z` AND past `2026-12-23T00:00:00Z`; re-baseline at 24 streams for 1h (8 launch coins × 3 venues), 24–48h total; must cross the 00:00 UTC daily boundary and the 4-hour boundaries. Persistent observer log: `/home/psychofsih/.local/share/cryptocane/soak/soak_day1.jsonl`.
+- [ ] User visual confirmation: Telegram chat shows startup test message(s); Healthchecks.io page shows recent pings and notifications reach the user.
+- [ ] Drill 1 (after clean 24h) — real container-kill test: record start/end UTC in STATE.md; stop the ingest container for 15–20 minutes across a boundary with the real stack; expect a single alert about 10 minutes after the missed bar and one recovery after restart.
+- [ ] Drill 2 — laptop-sleep test: record start/end UTC in STATE.md; suspend, resume, verify missed bars repaired with entries in `repair_log`.
+- [ ] Drill 3 — Healthchecks.io dead-man's test: record start/end UTC in STATE.md; stop pings past grace, verify late notification, resume.
+- [ ] `ingest audit` after the soak and drills, then `/gsd-verify-work 3` (never run `/gsd-execute-phase 03`).
 
 - [ ] After the Phase 5 backtester: revisit **ADA** — widest spread of the launch set (8.1 bps) and lowest launch volume; LINK beat it on both but was rejected by the volume floor. Keep ADA on `watch` until its backtest result exists. Re-check DOGE too (spread misses the 2.07 cap by ~2% and moves inside the noise band).
 
