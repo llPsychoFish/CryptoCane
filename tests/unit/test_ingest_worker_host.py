@@ -91,7 +91,11 @@ async def test_run_hands_canonical_instruments_to_every_venue(monkeypatch):
     await ingest_mod._run(_FakeEngine())
 
     universe, _ = load_universe("config/coin_universe.toml")
-    expected = [f"{coin}/USDT" for coin in universe.coins]
+    expected = [
+        f"{coin}/USDT"
+        for coin, entry in universe.coins.items()
+        if entry.role == "launch"
+    ]
 
     assert [cfg.venue for cfg in captured] == ["binance", "bybit", "okx"]
     for cfg in captured:

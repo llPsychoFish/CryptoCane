@@ -213,7 +213,13 @@ async def _gap_sweep_job(
         from app.configs.universe import load_universe
 
         universe, _ = load_universe("config/coin_universe.toml")
-        instruments = [f"{coin}/USDT" for coin in universe.coins]
+        # Sweep covers the admitted launch universe only — rejected candidates
+        # are not polled, so their gaps are not repaired or alerted.
+        instruments = [
+            f"{coin}/USDT"
+            for coin, entry in universe.coins.items()
+            if entry.role == "launch"
+        ]
         active_instruments = set(instruments)
         all_holes = [h for h in all_holes if h.instrument in active_instruments]
 

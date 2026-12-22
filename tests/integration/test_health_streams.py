@@ -339,9 +339,13 @@ async def test_ingest_health_read_only_no_writes(
 
 
 async def test_load_stream_health_returns_all_universe_streams(app_engine):
-    """load_stream_health enumerates full universe (12 coins × 3 venues × 3 tfs = 108)."""
+    """load_stream_health enumerates the launch universe (8 coins × 3 venues × 3 tfs = 72).
+
+    Rejected candidates (LINK, LTC, AVAX, SUI) are not polled/health-monitored,
+    so they are excluded from the stream enumeration.
+    """
     streams = await load_stream_health(app_engine)
-    assert len(streams) == 108
+    assert len(streams) == 72
 
     # Verify all combinations present
     exchanges = {s.exchange for s in streams}
@@ -350,10 +354,10 @@ async def test_load_stream_health_returns_all_universe_streams(app_engine):
     timeframes = {s.timeframe for s in streams}
     assert timeframes == {"1h", "4h", "1d"}
 
-    # All 12 coins from universe
+    # All 8 launch coins from universe (candidates excluded)
     universe_path = __import__("pathlib").Path("config/coin_universe.toml")
     universe, _ = load_universe(universe_path)
-    expected_coins = set(universe.coins.keys())
+    expected_coins = {c for c, e in universe.coins.items() if e.role == "launch"}
     actual_coins = {s.instrument.split("/")[0] for s in streams}
     assert actual_coins == expected_coins
 

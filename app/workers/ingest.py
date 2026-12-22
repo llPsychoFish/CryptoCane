@@ -442,7 +442,13 @@ async def _run(engine: AsyncEngine) -> None:
     universe, _ = load_universe(universe_path)
     # The universe is keyed by base ticker (BTC, ETH, ...); the venue adapters
     # and stream_state/candles rows use the canonical "BTC/USDT" form.
-    instruments = [f"{coin}/USDT" for coin in universe.coins]
+    # Poll only the admitted launch universe — rejected candidates (LINK, LTC,
+    # AVAX, SUI) are not polled, so they cannot produce noise alerts.
+    instruments = [
+        f"{coin}/USDT"
+        for coin, entry in universe.coins.items()
+        if entry.role == "launch"
+    ]
     timeframes = ["1h", "4h", "1d"]
 
     venue_adapters = [get_adapter(v, make_client(v)) for v in venues]

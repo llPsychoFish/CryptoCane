@@ -35,7 +35,11 @@ def _settings() -> SimpleNamespace:
 
 async def test_gap_sweep_repairs_venue_wide_and_exchange_side_holes(monkeypatch):
     universe, _ = load_universe("config/coin_universe.toml")
-    instruments = [f"{coin}/USDT" for coin in universe.coins]
+    instruments = [
+        f"{coin}/USDT"
+        for coin, entry in universe.coins.items()
+        if entry.role == "launch"
+    ]
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     slot = now - timedelta(hours=3)
 

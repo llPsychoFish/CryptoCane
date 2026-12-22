@@ -318,14 +318,15 @@ async def test_venue_wide_collapse_sends_one_message(
 
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
 
-    # Create streams on bybit using universe coins (12 coins × 2 timeframes seeded)
-    # The collapse logic sees ALL 3 timeframes × 12 coins = 36 streams for the venue
+    # Create streams on bybit using launch coins only (8 coins × 2 timeframes seeded)
+    # The collapse logic sees ALL 3 timeframes × 8 launch coins = 24 streams for the venue
+    # (candidates LINK/LTC/AVAX/SUI are not polled, so they are excluded)
     from app.configs.universe import load_universe
 
     universe_path = __import__("pathlib").Path("config/coin_universe.toml")
     universe, _ = load_universe(universe_path)
-    coins = list(universe.coins.keys())  # 12 coins
-    timeframes = ["1h", "4h"]  # seed 1h and 4h only (24 streams)
+    coins = [c for c, e in universe.coins.items() if e.role == "launch"]  # 8 launch coins
+    timeframes = ["1h", "4h"]  # seed 1h and 4h only (16 streams)
 
     streams = []
     for coin in coins:
@@ -342,16 +343,16 @@ async def test_venue_wide_collapse_sends_one_message(
     await _seed_stream_state(owner_conn, streams, now)
 
     # Cycle 1: all overdue → collapse to ONE alert for the venue
-    # Only the 24 seeded streams (12 coins × 2 timeframes: 1h, 4h) are in test_streams,
-    # so collapse_count = 24 (the 1d streams are filtered out by _run_alert_cycle)
+    # Only the 16 seeded streams (8 launch coins × 2 timeframes: 1h, 4h) are in test_streams,
+    # so collapse_count = 16 (the 1d streams are filtered out by _run_alert_cycle)
     alerts = await _run_alert_cycle(
         app_engine, ingest_engine, owner_conn, transport, now, streams
     )
     assert len(alerts) == 1
     assert alerts[0].kind == "stalled"
-    assert alerts[0].collapsed_count == 24  # 12 coins × 2 timeframes (1h, 4h)
+    assert alerts[0].collapsed_count == 16  # 8 launch coins × 2 timeframes (1h, 4h)
     assert alerts[0].subject == "bybit:stream_stalled"
-    assert "24 streams stale" in alerts[0].text
+    assert "16 streams stale" in alerts[0].text
     assert transport.call_count == 1
 
     # Verify no individual alerts were emitted

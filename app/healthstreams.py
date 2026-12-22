@@ -368,7 +368,12 @@ async def load_stream_health(engine: AsyncEngine) -> list[StreamHealth]:
     from pathlib import Path
     universe_path = Path("config/coin_universe.toml")
     universe, _ = load_universe(universe_path)
-    instruments = list(universe.coins.keys())
+    # Health monitoring covers the admitted launch universe only. Rejected
+    # candidates (LINK, LTC, AVAX, SUI) are not polled, so they cannot produce
+    # noise alerts; they remain in the reference map for record-keeping.
+    instruments = [
+        coin for coin, entry in universe.coins.items() if entry.role == "launch"
+    ]
 
     sql = _build_stream_health_sql(instruments)
     async with engine.connect() as conn:
