@@ -168,6 +168,12 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [ ] Drill 3 — Healthchecks.io dead-man's test: record start/end UTC in STATE.md; stop pings past grace, verify late notification, resume.
 - [ ] `ingest audit` after the soak and drills, then `/gsd-verify-work 3` (never run `/gsd-execute-phase 03`).
 
+### Post-soak review follow-ups (do NOT apply during the clean window)
+
+- [ ] **Reviewer finding — function default privileges:** `scripts/00-roles.sh` line 51 uses `ALTER DEFAULT PRIVILEGES FOR ROLE cryptocane_owner IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;`, which PostgreSQL docs say cannot remove the hard-wired global PUBLIC EXECUTE default (per-schema defaults only add; per-schema REVOKE only reverses a per-schema GRANT). Read-only check of live DB: `pg_default_acl` has only one row (tables, `r`), no function entry; existing functions carry explicit ACLs with no PUBLIC. After soak: verify with throwaway function ACL as owner, then add a migration (new revision, not editing 00-roles.sh) setting `ALTER DEFAULT PRIVILEGES FOR ROLE cryptocane_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;` **without `IN SCHEMA`**, plus an integration test creating a throwaway function and asserting no PUBLIC entry. Also verify existing functions stay explicitly revoked. A migration changes the running system, so do this after soak/drills (restarts soak clock if applied before).
+- [ ] **Permanent restart policy:** put `restart: unless-stopped` for `postgres` and `api` into `docker-compose.yml` (currently set only at runtime via `docker update`; lost on recreate) and commit after the soak. Code freeze applies now.
+- [ ] **Repo hygiene:** public repo; no `cred.txt` ever committed; no `.env` ever tracked; history scan found no bot token, Healthchecks ping URL/UUID, private keys, DB passwords or AWS keys. Telegram chat ID was present in `.planning/STATE.md` (commit `696d7c1`, pushed on `origin/dev`; not on `main`) and is redacted in current working tree; decide whether to rewrite history/force-push or make the repo private again before Phase 4. Do not publish chat IDs, bot names, laptop hostnames or Healthchecks ping URLs. Add README line that this is a personal project and not financial advice; no LICENSE means all rights reserved (leave as-is unless decided otherwise).
+
 - [ ] After the Phase 5 backtester: revisit **ADA** — widest spread of the launch set (8.1 bps) and lowest launch volume; LINK beat it on both but was rejected by the volume floor. Keep ADA on `watch` until its backtest result exists. Re-check DOGE too (spread misses the 2.07 cap by ~2% and moves inside the noise band).
 
 - [x] Exchange connectivity smoke test from the local machine (Bybit, OKX, Binance public candles) — done 2026-12-05, see Verification Log.
@@ -215,7 +221,7 @@ Findings:
 
 **Phase 2 config freeze — 2026-12-14.** `config/reference_exchanges.toml`, `config/screening_thresholds.toml` and `config/coin_universe.toml` committed. Reference map measured over `volume_window_end` 2026-12-09T00:00:00+00:00 (12 entries; binance 11/12, LINK bybit; TON unmeasurable and unlisted). Thresholds copied from the 02-05 proposal, not recalibrated. Fingerprint `reference=8d841259f18f universe=3fffb7ccbe9e thresholds=5f791921b9fc`. First screener report recorded TON as rejected before TON was removed; the committed universe is 12 coins (8 launch + 4 candidates). Full suite: 244 passed. `config/` stays byte-identical after a screen run.
 
-**Kill drill (real stack + real Telegram) — 2026-12-18.** Rebuilt `cryptocane-app:local`, restarted ingest/jobs. Simulated single-stream kills by inserting overdue `stream_state` via the owner role, then ran the real alert cycle (`run_alert_cycle` → `send_telegram` to chat 1469337345). All four cases passed:
+**Kill drill (real stack + real Telegram) — 2026-12-18.** Rebuilt `cryptocane-app:local`, restarted ingest/jobs. Simulated single-stream kills by inserting overdue `stream_state` via the owner role, then ran the real alert cycle (`run_alert_cycle` → `send_telegram` to chat <redacted-telegram-chat-id>). All four cases passed:
 
 | Case | Action | UTC time | Messages |
 |------|--------|----------|----------|
