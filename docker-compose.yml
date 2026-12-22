@@ -1,3 +1,11 @@
+# Explicit DNS for app containers. The host runs systemd-resolved on the
+# 127.0.0.53 stub, which is loopback and unreachable from inside a container;
+# public resolvers keep exchange, Telegram and Healthchecks lookups working
+# without a host-level /etc/hosts workaround.
+x-dns: &default-dns
+  - 1.1.1.1
+  - 8.8.8.8
+
 services:
   postgres:
     image: postgres:18
@@ -49,6 +57,7 @@ services:
     environment:
       APP_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
       HEALTHCHECK_DATABASE_URL: postgresql+asyncpg://cryptocane_app:${APP_PASSWORD}@postgres:5432/cryptocane
+    dns: *default-dns
     ports:
       - "8000:8000"
     depends_on:
@@ -75,6 +84,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL}
+    dns: *default-dns
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,6 +106,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
       HEALTHCHECKS_PING_URL: ${HEALTHCHECKS_PING_URL}
+    dns: *default-dns
     depends_on:
       postgres:
         condition: service_healthy
