@@ -606,3 +606,67 @@ async def test_recovery_after_cooldown_expiry(owner_conn, app_engine, ingest_eng
     assert len(alerts3) == 1
     assert alerts3[0].kind == "stalled"
     assert transport.call_count == 3
+
+@pytest.mark.asyncio
+async def test_restart_collapsed_outage_neither_resends_nor_forgets(
+    owner_conn, app_engine, ingest_engine
+):
+    """Restart after a venue-wide collapse: cycle 2 (fresh engines, same DB)
+    re-sends nothing while the outage is open."""
+    transport = CapturingTransport()
+    transport.add_response(httpx.Response(200, json={"ok": True, "result": {}}))
+
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+    # Two streams on the same venue (bybit), both overdue
+    stream_a = _make_stream(
+        "bybit",
+        "BTC/USDT",
+        "1h",
+        last_closed_bar=now - timedelta(hours=2),
+        next_due=now - timedelta(hours=1),
+    )
+    stream_b = _make_stream(
+        "bybit",
+        "ETH/USDT",
+        "1h",
+        last_closed_bar=now - timedelta(hours=2),
+        next_due=now - timedelta(hours=1),
+    )
+    await _seed_stream_state(owner_conn, [stream_a, stream_b], now)
+
+    # Cycle 1: venue-wide collapse -> exactly ONE message
+    alerts1 = await _run_alert_cycle(
+        app_engine, ingest_engine, owner_conn, transport, now, [stream_a, stream_b]
+    )
+    assert len(alerts1) == 1
+    assert alerts1[0].kind == "stalled"
+    assert alerts1[0].subject == "bybit:stream_stalled"
+    assert alerts1[0].collapsed_count == 2
+    assert transport.call_count == 1
+
+    # SIMULATE RESTART: fresh engines, reload alert state from the DB
+    await app_engine.dispose()
+    await ingest_engine.dispose()
+
+    settings = get_settings()
+    app_engine2 = create_async_engine(settings.test_app_database_url, pool_pre_ping=True)
+    ingest_engine2 = create_async_engine(settings.test_ingest_database_url, pool_pre_ping=True)
+
+    try:
+        transport2 = CapturingTransport()
+        now2 = now + timedelta(minutes=5)  # inside cooldown
+
+        # Same streams, still overdue
+        await _seed_stream_state(owner_conn, [stream_a, stream_b], now2)
+
+        alerts2 = await _run_alert_cycle(
+            app_engine2, ingest_engine2, owner_conn, transport2, now2, [stream_a, stream_b]
+        )
+        # No re-send while the collapsed outage is open (cooldown)
+        assert alerts2 == []
+        assert transport2.call_count == 0
+
+    finally:
+        await app_engine2.dispose()
+        await ingest_engine2.dispose()
