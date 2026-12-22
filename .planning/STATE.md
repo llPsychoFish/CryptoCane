@@ -6,9 +6,9 @@ current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: awaiting_soak
 stopped_at: Completed 03-09-PLAN.md — awaiting 24–48h live soak + operator provisioning
-last_updated: "2026-12-18T00:00:00.000Z"
-last_activity: 2026-12-18
-last_activity_desc: Phase 03 plan 09 completed — awaiting live soak
+last_updated: "2026-12-21T11:50:00.000Z"
+last_activity: 2026-12-21
+last_activity_desc: Collapsed-alert cooldown fix (no repeat while open, 6h reminder for the venue subject); regression tests for all kill-drill cases + mutation checks; poller follows launch universe (8 coins); kill drill rerun with real Telegram; soak re-baseline pending (clock restart)
 progress:
   total_phases: 3
   completed_phases: 2
@@ -135,8 +135,17 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 - [Phase ?]: 03-07: read_stream_heartbeat added to healthcheck.py as separate never-raises function; probe() unchanged
 - [Phase ?]: 03-07: Empty universe (no coins) returns 0 rows and exits non-zero with explicit note
 - [Phase ?]: 03-08: TELEGRAM_MAX_ATTEMPTS=4, PING_THROTTLE_SECONDS=60 as module constants; explicit branch policy for send_telegram (429 retry_after, 5xx/network backoff, other 4xx fail-fast); verify_telegram_config raises on failure; ping_progress throttles and swallows errors; ASSIGNMENT_RE extended for CHAT_ID|PING_URL; integration tests filter universe to test streams
+- [Phase 03] Poller/health-stream universe decision (2026-12-18): the live poller, gap sweep, and health-alert enumeration follow the **admitted launch universe (8 coins: BTC, ETH, SOL, XRP, BNB, DOGE, ADA, TRX)** only, not the full reference map (12 coins incl. candidates LINK, LTC, AVAX, SUI). Candidates remain in `config/coin_universe.toml` and `config/reference_exchanges.toml` for record-keeping but are not polled, swept, or alerted — an alert for a rejected coin is noise. Changed `workers/ingest.py`, `app/healthstreams.py` (`load_stream_health`), and `workers/jobs.py` (gap sweep instrument filter) to select `role == "launch"` coins. Effective stream count at 1h is now 24 (8 coins × 3 venues), not 36. Read-only diagnostics (`ingest health`, `ingest audit`) still enumerate the full config universe because they report stored/config data; they do not poll or alert.
+- [Phase 03] Collapsed-alert cooldown fix (2026-12-21): the first pass of `decide_alerts` re-sent a venue-wide `stalled` on every cycle while the venue outage was open (spam one message per alert cycle). It now reads the venue-subject record (`<venue>:stream_stalled`), suppresses repeats while that record is `open` (cooldown applies), and emits a `reminder` for that subject at the 6h interval (same first_sent/last_reminder rule as individual records). A stream that goes overdue only after the venue collapse was sent still folds (no new message). New regression tests: `TestCollapsedOutageLifecycle` (one stalled → silent cooldown → reminder at 6h → one recovery when the venue is clear; partial recovery sends nothing) and `test_restart_collapsed_outage_neither_resends_nor_forgets`. Mutation check: removing the fold `continue` in the second pass makes `TestPartialOutageFolding::test_second_stream_same_venue_folded_no_new_message` fail (1 != 0, the second stream gets its own message); removing both recovery emissions (individual + venue-level) makes `TestSingleStreamAlertLifecycle::test_recovery_emits_exactly_one_recovered` and `TestVenueLevelRecovery::test_venue_full_recovery_sends_one_recovered` fail (0 != 1). Full suite: 472 passed (378 unit + 94 integration).
+- [Phase 03] Soak re-baseline (2026-12-21): the soak clock restarts from the rebuilt stack (the 2026-12-18 soak ran on pre-fix code and pre-launch-universe poller, so its 36-stream/1h numbers do not describe this code); with the launch-universe decision the effective stream count is 24 at 1h (8 launch coins × 3 venues), and the re-baselined soak must be 24 streams on time, zero duplicates, zero alerts, `repair_log` flat.
 
 ### Pending Todos
+
+- [ ] Soak re-baseline on the current code: restart the soak clock from the rebuilt stack's start; re-baseline at 24 streams for 1h (8 launch coins × 3 venues), 24–48h total; must cross the 00:00 UTC daily boundary and the 4-hour boundaries.
+- [ ] Real container-kill test: stop the ingest container for 15–20 minutes with the real stack; expect a single alert about 10 minutes after the missed bar and one recovery after restart; record the exact times.
+- [ ] Laptop-sleep test: missed bars repaired, with entries in `repair_log`.
+- [ ] Healthchecks.io dead-man's test.
+- [ ] `ingest audit` after the soak, then `/gsd-verify-work 3`.
 
 - [ ] After the Phase 5 backtester: revisit **ADA** — widest spread of the launch set (8.1 bps) and lowest launch volume; LINK beat it on both but was rejected by the volume floor. Keep ADA on `watch` until its backtest result exists. Re-check DOGE too (spread misses the 2.07 cap by ~2% and moves inside the noise band).
 
@@ -184,6 +193,39 @@ Findings:
 **Phase 1 money-storage note:** `ccxt` returns OHLCV prices as floats. Convert at the ingestion boundary with `Decimal(str(x))` — never `Decimal(x)`, which bakes the float's rounding error into the Decimal. Prefer storing the exchange's original text where the API/library exposes it. Floats stay acceptable inside indicator math; `Decimal` (or integer-scaled) applies to prices, fees and P&L.
 
 **Phase 2 config freeze — 2026-12-14.** `config/reference_exchanges.toml`, `config/screening_thresholds.toml` and `config/coin_universe.toml` committed. Reference map measured over `volume_window_end` 2026-12-09T00:00:00+00:00 (12 entries; binance 11/12, LINK bybit; TON unmeasurable and unlisted). Thresholds copied from the 02-05 proposal, not recalibrated. Fingerprint `reference=8d841259f18f universe=3fffb7ccbe9e thresholds=5f791921b9fc`. First screener report recorded TON as rejected before TON was removed; the committed universe is 12 coins (8 launch + 4 candidates). Full suite: 244 passed. `config/` stays byte-identical after a screen run.
+
+**Kill drill (real stack + real Telegram) — 2026-12-18.** Rebuilt `cryptocane-app:local`, restarted ingest/jobs. Simulated single-stream kills by inserting overdue `stream_state` via the owner role, then ran the real alert cycle (`run_alert_cycle` → `send_telegram` to chat 1469337345). All four cases passed:
+
+| Case | Action | UTC time | Messages |
+|------|--------|----------|----------|
+| 1 single-stream kill | SOL/binance/1h overdue inserted | 16:05:26.950 | 1 stalled (`binance:SOL/USDT/1h overdue`) |
+| 2 partial-outage folding | BTC/binance/1h added overdue | 16:05:29.008 | 0 (folded into binance outage) |
+| 3 restart safety | engines re-created (cooldown in DB) | 16:05:29.333 | 0 (no re-send) |
+| 4 recovery | SOL+BTC marked healthy | 16:05:29.594 | 1 recovered (`binance:SOL/USDT/1h recovered`) |
+
+Cooldown persisted across the engine re-create; the BTC stream folded into the existing binance outage instead of a second message; recovery sent once. Test `stream_state` rows cleaned up afterward (legit 4h rows untouched). Same script at `/tmp/kilo/kill_drill.py`.
+
+**Kill drill (real stack + real Telegram) — 2026-12-21.** **Run from this sandbox (host-side), not on the full stack.** The Docker containers could not resolve the exchange hosts (`socket.gaierror: Temporary failure in name resolution`), so no live polling was happening during this drill; the alert cycle was run from the host against the real database and real Telegram. This drill proves the decision logic, the cooldown storage in the DB and message delivery — it does not prove the container-kill chain (stopping the ingest container, alert ~10 min after the missed bar, recovery after restart). `binance:SOL/USDT/1h` inserted overdue, then `binance:BTC/USDT/1h` added overdue (4 s later, inside the cooldown), then both marked healthy. Messages (count per cycle; text from the returned alerts, delivery confirmed by `send_telegram` ok):
+
+| Case | Action | UTC time | Messages |
+|------|--------|----------|----------|
+| 1 single-stream kill | SOL/binance/1h overdue inserted | 11:45:00 | 1 stalled (`binance:SOL/USDT/1h overdue`) |
+| 2 partial-outage folding | BTC/binance/1h added overdue | 11:45:04 | 0 (folded into the binance outage) |
+| 3 recovery | SOL+BTC marked healthy | 11:45:09 | 1 recovered (`binance:SOL/USDT/1h recovered`) |
+
+1 message per outage (never one per stream), cooldown suppressed repeats while the outage was open, the BTC stream folded into the SOL outage, recovery sent once. `public.alert_state` kept one record for `binance:SOL/USDT/1h` (alerted 2026-12-21T11:45:01.218 UTC, state recovered); the folded BTC stream never alerted, so it has no record. Stream rows were restored from the stored candles afterward.
+
+
+**Soak check (2026-12-21) — this environment: zero soak hours logged.**
+
+The soak did **not** run in this environment, so the 2026-12-18 soak numbers (36 streams on time at 1h, zero duplicates, zero alerts, `repair_log` flat) and the "soak started 12:12 UTC" claim belong to the previous session's machine and do not describe this one. Facts checked (2026-12-21 ~12:05 UTC):
+
+- `docker compose ps`: all services (postgres, migrate, api, ingest, jobs) up; postgres/api healthy; ingest/jobs up — but the ingest container could not resolve the exchange hosts (`socket.gaierror: Temporary failure in name resolution`) and was crash-looping until `/etc/hosts` entries for `api.binance.com`, `fapi.binance.com`, `api.bybit.com`, `www.okx.com` were added; live polling resumed only afterwards (stream_state heartbeat updates from ~12:02 UTC).
+- `ingest health`: enumerates the 72 launch streams (8 launch coins × 3 venues; rejected candidates LINK/LTC/AVAX/SUI still appear because `ingest health` is a read-only diagnostic over the full config universe). At 12:05 UTC no launch stream is overdue.
+- Newest closed 1h bar stored for every launch stream: `2026-12-21T11:00 UTC` (now ~12:05 UTC).
+- `docker compose logs --tail 50 ingest`: only the config line (no recent fetch/DNS errors after the workaround).
+
+Conclusion: zero soak hours are logged for this environment. The soak clock must restart on a machine where Docker networking works; re-baseline at 24 streams for 1h (8 launch coins × 3 venues).
 
 ## Deferred Items
 
