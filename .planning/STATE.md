@@ -5,10 +5,10 @@ milestone_name: milestone
 current_phase: 03
 current_phase_name: Live Streaming, Gap Repair & Health Alerts
 status: awaiting_soak
-stopped_at: Completed 03-09-PLAN.md — awaiting 24–48h live soak + operator provisioning
-last_updated: "2026-12-21T11:50:00.000Z"
-last_activity: 2026-12-21
-last_activity_desc: Collapsed-alert cooldown fix (no repeat while open, 6h reminder for the venue subject); regression tests for all kill-drill cases + mutation checks; poller follows launch universe (8 coins); kill drill rerun with real Telegram; soak re-baseline pending (clock restart)
+stopped_at: Soak started 2026-12-22T11:12:57Z — code frozen for 24–48h
+last_updated: "2026-12-22T11:16:00.000Z"
+last_activity: 2026-12-22
+last_activity_desc: Committed pending code (launch universe, collapsed-alert cooldown), explicit DNS via compose, real `.env` provisioned and startup Telegram test delivered; live soak started 2026-12-22T11:12:57Z
 progress:
   total_phases: 3
   completed_phases: 2
@@ -27,12 +27,19 @@ See: .planning/PROJECT.md (updated 2026-12-14)
 
 ## Current Position
 
-Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTED, AWAITING SOAK
+Phase: 03 (Live Streaming, Gap Repair & Health Alerts) — EXECUTED, SOAK RUNNING
 Plan: 9 of 9
-Status: Awaiting 24–48h live soak + operator provisioning before verification
-Last activity: 2026-12-18 — Phase 03 plan 09 completed; soak-prep fixes committed
+Status: Live soak running (started 2026-12-22T11:12:57Z); verification pending soak + manual checks
+Last activity: 2026-12-22 — pending code committed, DNS fixed in compose, Telegram startup test delivered, soak clock started
 
 Progress: [████████████████████] 19/19 (100%) — verification pending
+
+## Phase 3 Soak (active)
+
+- **Soak start (UTC):** `2026-12-22T11:12:57Z` (containers started; runtime matches commit `c33673f`)
+- **Code freeze:** active — any rebuild or code change restarts the clock
+- **Target window:** 24–48h (earliest end `2026-12-23T11:12:57Z`; must cross 00:00 UTC and the 4-hour boundaries)
+- **Baseline:** 24 launch streams at 1h (8 coins × 3 venues); `ALERTS_ENABLED=true`; startup Telegram test delivered `2026-12-22T11:15Z`; explicit DNS `1.1.1.1`/`8.8.8.8` in compose for api/ingest/jobs; no `/etc/hosts` exchange entries
 
 ## Performance Metrics
 
@@ -141,7 +148,7 @@ Decisions are logged in PROJECT.md Key Decisions table. Roadmap-shaping decision
 
 ### Pending Todos
 
-- [ ] Soak re-baseline on the current code: restart the soak clock from the rebuilt stack's start; re-baseline at 24 streams for 1h (8 launch coins × 3 venues), 24–48h total; must cross the 00:00 UTC daily boundary and the 4-hour boundaries.
+- [ ] Soak re-baseline on the current code: STARTED 2026-12-22T11:12:57Z on frozen commit `c33673f`; re-baseline at 24 streams for 1h (8 launch coins × 3 venues), 24–48h total; must cross the 00:00 UTC daily boundary and the 4-hour boundaries.
 - [ ] Real container-kill test: stop the ingest container for 15–20 minutes with the real stack; expect a single alert about 10 minutes after the missed bar and one recovery after restart; record the exact times.
 - [ ] Laptop-sleep test: missed bars repaired, with entries in `repair_log`.
 - [ ] Healthchecks.io dead-man's test.
